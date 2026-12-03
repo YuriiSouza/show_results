@@ -1,5 +1,5 @@
 // Sessão do SPX (cURL colado pelo usuário), usada pelo Parcel, Erros de piso e Recebimento por hora.
-// Fica só na memória do app desktop (electron/parcel.js); aqui só abre o diálogo e mostra o estado no cabeçalho.
+// Fica só na memória do app (js/parcel-spx.js, no computador e no celular); aqui só abre o diálogo e mostra o estado no cabeçalho.
 window.SpxSession = (() => {
   const api = () => window.hubApi || null;
   const available = () => !!(api() && api().parcelSetSession);

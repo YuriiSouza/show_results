@@ -6,7 +6,10 @@
   const Cap = window.Capacitor;
   if (!Cap || !Cap.isNativePlatform || !Cap.isNativePlatform() || window.hubApi) return;
 
-  const { Preferences, Filesystem, App, Browser, SecureStorage } = Cap.Plugins;
+  const { Preferences, Filesystem, App, Browser, SecureStorage, CapacitorHttp, Share } = Cap.Plugins;
+  // SPX (Parcel, Avarias, Recebimento por hora): mesma lógica do computador, pelo HTTP nativo. Sessão só na memória.
+  const spx = window.ParcelSpx;
+  spx.setFetch(spx.capacitorFetch(CapacitorHttp));
   const DATA = 'DATA';
   const AUDIT_DIR = 'audit';
   const SHIFTS = ['AM', 'PM1', 'PM2'];
@@ -399,6 +402,22 @@
     fetchSheets,
     auditList, auditSave, auditDelete,
     baseEnsure, baseCreate, baseRead, baseReadAll, baseReadTab, baseAppend, centralEnsure, centralRead, centralAppend, reportsListLocal,
+    parcelSetSession: async curl => spx.setSession(curl),
+    parcelClearSession: async () => spx.clearSession(),
+    parcelHasSession: async () => spx.hasSession(),
+    parcelTrack: code => spx.track(code),
+    parcelAt: at => spx.atDetail(at),
+    parcelStatus: async () => spx.status(),
+    spxWfm: () => spx.wfm(),
+    // Arquivo gerado no app (CSV do Parcel e das Avarias): grava no cache e abre o "Compartilhar" do Android
+    // (salvar nos arquivos, mandar no WhatsApp, e-mail…), já que o WebView não faz download por link.
+    async saveFile(name, text) {
+      const path = String(name).replace(/[^\w.\-]+/g, '_');
+      const { uri } = await Filesystem.writeFile({ path, directory: 'CACHE', encoding: 'utf8', data: text });
+      try { await Share.share({ title: path, files: [uri] }); }
+      catch (e) { if (!/cancel/i.test(String((e && e.message) || e))) throw e; }
+      return true;
+    },
     os: Cap.getPlatform(), // 'android' | 'ios'
     openExternal: url => { window.open(url, '_system'); },
     platform: Cap.getPlatform(),

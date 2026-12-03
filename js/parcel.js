@@ -233,10 +233,10 @@ window.Parcel = (() => {
         </div>` : `<div class="au-bar-right pc-actions">
           ${errors && canTrack() ? `<button class="tool danger" data-pc="retry" title="Consulta de novo só os códigos que deram erro (rastreio ou detalhe da AT)">↻ Repetir as com erro (${errors})</button>` : ''}
           <button class="btn-primary solid" data-pc="run" ${n && canTrack() ? '' : 'disabled'}
-            title="${canTrack() ? 'Consulta o rastreio dos códigos selecionados ou, sem seleção, de todos os filtrados' : 'A consulta de rastreio só funciona no aplicativo desktop'}">
+            title="${canTrack() ? 'Consulta o rastreio dos códigos selecionados ou, sem seleção, de todos os filtrados' : 'A consulta de rastreio só funciona no aplicativo (computador ou celular)'}">
             Consultar rastreio (${n} ${st.selected.size ? 'selecionado(s)' : 'filtrado(s)'})</button>
         </div>`}
-      ${canTrack() ? '' : '<span class="muted small pc-note">A consulta de rastreio só funciona no aplicativo desktop (Windows/Linux).</span>'}`;
+      ${canTrack() ? '' : '<span class="muted small pc-note">A consulta de rastreio só funciona no aplicativo (computador ou celular).</span>'}`;
   }
 
   const summaryHtml = c => { const n = (st.filters[c] || new Set()).size; return `${esc(st.headers[c])}${n ? ` <b>${n}</b>` : ''}`; };
@@ -715,10 +715,14 @@ window.Parcel = (() => {
     // Texto que começa com = + - @ ganha um apóstrofo, para o Excel não tratar como fórmula.
     const cell = v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
     const lines = [RESULT_COLS.map(([h]) => h), ...st.results.filter(c => st.out.has(c)).map(resultCells)];
-    const blob = new Blob(['﻿' + lines.map(l => l.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const text = '﻿' + lines.map(l => l.map(cell).join(';')).join('\r\n');
+    const name = `parcel-rastreio-${new Date().toLocaleString('sv-SE', { timeZone: TZ }).replace(/[: ]/g, '-')}.csv`;
+    // No celular não existe download por link: o app grava o arquivo e abre o "Compartilhar".
+    if (api() && api().saveFile) return api().saveFile(name, text).catch(err => ui.toast('Não foi possível exportar: ' + (err.message || err), true));
+    const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `parcel-rastreio-${new Date().toLocaleString('sv-SE', { timeZone: TZ }).replace(/[: ]/g, '-')}.csv`;
+    a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }

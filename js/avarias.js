@@ -60,7 +60,7 @@ window.Avarias = (() => {
   // ---------- Busca do responsável (SPX) ----------
   // Resultado: { state: ok | naohub | semreceb | pendente | erro, name, ts, system, msg, noSession }
   async function lookup(br) {
-    if (!canSpx()) return { state: 'pendente', msg: 'A busca no SPX só funciona no app do computador: o responsável fica pendente.' };
+    if (!canSpx()) return { state: 'pendente', msg: 'A busca no SPX só funciona no app (computador ou celular): o responsável fica pendente.' };
     if (!(await window.SpxSession.has())) return { state: 'pendente', noSession: true, msg: 'Sem Sessão SPX: o responsável fica pendente (use "Buscar responsáveis" depois).' };
     try {
       const r = await api().parcelTrack(br);
@@ -140,7 +140,7 @@ window.Avarias = (() => {
     const act = document.activeElement, fid = act && ui.main.contains(act) && act.id, sel = fid && act.selectionStart != null ? [act.selectionStart, act.selectionEnd] : null;
     const falta = missing();
     const ok = baseOn() && !falta.length && !busy && !st.saving;
-    const spx = canSpx() ? (window.SpxSession.isActive() ? '<span class="pill good">SPX ativo</span>' : '<span class="pill warn" title="Sem Sessão SPX: o responsável fica pendente">Sem SPX</span>') : '<span class="pill warn" title="No celular o responsável fica pendente: complete no app do computador">Responsável depois, no PC</span>';
+    const spx = canSpx() ? (window.SpxSession.isActive() ? '<span class="pill good">SPX ativo</span>' : '<span class="pill warn" title="Sem Sessão SPX: o responsável fica pendente">Sem SPX</span>') : '<span class="pill warn" title="Fora do app o responsável fica pendente: complete no app (computador ou celular)">Responsável depois, no app</span>';
     const isToday = st.date === todayIso();
     const summary = [normBr(f.br), f.origem, f.tipo, f.setor].filter(Boolean).map(esc).join(' · ');
     ui.main.innerHTML = ui.head('Avarias', 'Origem Hub: responsável = quem recebeu o pacote no hub') + subTabs() + noBase() + `
@@ -172,7 +172,7 @@ window.Avarias = (() => {
           </div>
         </section>
         <section class="card av-today"><div class="card-head"><div><div class="card-title">Avarias ${isToday ? 'de hoje' : `de ${brShort(st.date)}`}</div><div class="card-sub">${day.length} registro(s)${pend ? ` · ${pend} com responsável pendente` : ''}</div></div>
-          ${pend ? `<div class="card-tools"><button class="tool" data-av="fixall" ${st.fixing || !canSpx() ? 'disabled' : ''} title="${canSpx() ? 'Busca no SPX o responsável das avarias pendentes' : 'Só no app do computador'}">${st.fixing ? `Buscando… ${st.fixing.done}/${st.fixing.total}` : `🔎 Buscar responsáveis (${pend})`}</button></div>` : ''}</div>
+          ${pend ? `<div class="card-tools"><button class="tool" data-av="fixall" ${st.fixing || !canSpx() ? 'disabled' : ''} title="${canSpx() ? 'Busca no SPX o responsável das avarias pendentes' : 'Só no app (computador ou celular)'}">${st.fixing ? `Buscando… ${st.fixing.done}/${st.fixing.total}` : `🔎 Buscar responsáveis (${pend})`}</button></div>` : ''}</div>
           ${day.length ? `<div class="av-feed">${day.map(a => `<div class="av-item">
               <div class="av-item-top"><span class="pc-code">${esc(a.br)}</span><button class="tool danger av-del" data-av-del="${esc(a.id)}" title="Excluir esta avaria">✕</button></div>
               <div class="av-item-tags"><span class="pill">${esc(a.origem)}</span><span class="pill">${esc(a.tipo)}</span><span class="pill">${esc(a.setor)}</span></div>
@@ -296,7 +296,10 @@ window.Avarias = (() => {
     const cell = v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
     const head = ['BR', 'Data', 'Responsável (recebeu no hub ou enviou avariado)', 'Recebido / enviado em', 'Origem', 'Tipo', 'Setor', 'Observação', 'Tratativa', 'Ação tomada', 'Evidência', 'Registrado por', 'Registrado em'];
     const rows = histFilter().map(a => [a.br, brDate(a.date), a.resp, a.recebidoEm, a.origem, a.tipo, a.setor, a.obs, a.trat, a.acao, a.evid, a.user, a.at ? new Date(a.at).toLocaleString('pt-BR', { timeZone: TZ }) : '']);
-    const blob = new Blob(['﻿' + [head, ...rows].map(l => l.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const text = '﻿' + [head, ...rows].map(l => l.map(cell).join(';')).join('\r\n');
+    // No celular não existe download por link: o app grava o arquivo e abre o "Compartilhar".
+    if (api() && api().saveFile) return api().saveFile(`avarias-${todayIso()}.csv`, text).catch(err => ui.toast('Não foi possível exportar: ' + (err.message || err), true));
+    const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
     const el = document.createElement('a');
     el.href = URL.createObjectURL(blob);
     el.download = `avarias-${todayIso()}.csv`;

@@ -1,6 +1,6 @@
 // Recebimento por hora: pacotes recebidos por operador e por hora (painel de produtividade do SPX),
 // com a meta do turno (pacotes a receber) e a previsão de término. Meta e resultados ficam na planilha-base
-// (guia RecebimentoHora), para análise depois. A consulta ao SPX só funciona no app do computador.
+// (guia RecebimentoHora), para análise depois. A consulta ao SPX só funciona no app (computador ou celular).
 window.Receb = (() => {
   const H = window.Charts;
   const esc = H.esc;
@@ -103,7 +103,7 @@ window.Receb = (() => {
     const r = current();
     const s = saved();
     m.innerHTML = ui.head('Recebimento por hora', 'Pacotes recebidos por operador · previsão de término') + tabsHtml() + `
-      ${canSpx() ? '' : '<div class="au-demo">A consulta ao SPX só funciona no app do computador. Aqui aparecem a meta e o último resultado salvo.</div>'}
+      ${canSpx() ? '' : '<div class="au-demo">A consulta ao SPX só funciona no app (computador ou celular). Aqui aparecem a meta e o último resultado salvo.</div>'}
       <div class="au-bar pz-bar">
         <label>Dia <input type="date" id="rhDate" value="${st.date}"></label>
         <label>Turno <select id="rhTurno">${TURNOS.map(t => `<option ${t === st.turno ? 'selected' : ''}>${t}</option>`).join('')}</select></label>

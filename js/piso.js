@@ -1416,7 +1416,7 @@ window.Piso = (() => {
   async function lookupReceiver(code, dayIso, turno) {
     const J = janelaDe(turno);
     if (!J) return { classe: 'semjanela', name: '', raw: '', time: '', day: '' };   // turno sem janela: não consulta o SPX
-    if (!(api() && api().parcelTrack)) return { error: 'A busca no SPX só funciona no app do computador.' };
+    if (!(api() && api().parcelTrack)) return { error: 'A busca no SPX só funciona no app (computador ou celular).' };
     if (!(await window.SpxSession.has())) return { error: 'Sem Sessão SPX.', noSession: true };
     try {
       const r = await api().parcelTrack(code);
@@ -1467,7 +1467,7 @@ window.Piso = (() => {
               <label>Horário aproximado <input id="peTime" type="time" value="${esc(se.time)}"></label>
               <div class="muted small">O pacote estava numa gaiola que não era a dele: informe a gaiola onde ele <b>estava</b> (ex.: C-12). O responsável é quem auditava essa rota no horário do erro, pelas faixas de rotas da Auditoria no mapa de piso.</div>` : `
               <div class="pe-row">
-                <button class="tool" data-pe="spx" ${canSpx && !se.busy ? '' : 'disabled'} title="${canSpx ? 'Busca no rastreio do SPX quem recebeu o pacote no hub' : 'A busca no SPX só funciona no app do computador'}">${se.busy ? 'Buscando…' : 'Buscar operador no SPX'}</button>
+                <button class="tool" data-pe="spx" ${canSpx && !se.busy ? '' : 'disabled'} title="${canSpx ? 'Busca no rastreio do SPX quem recebeu o pacote no hub' : 'A busca no SPX só funciona no app (computador ou celular)'}">${se.busy ? 'Buscando…' : 'Buscar operador no SPX'}</button>
                 ${se.spxMsg ? `<span class="muted small">${esc(se.spxMsg)}</span>` : ''}
               </div>
               <label>Operador que bipou (SPX) <input id="peRecv" list="peRecvList" value="${esc(se.recv)}" placeholder="Nome do operador" autocomplete="off"></label>
