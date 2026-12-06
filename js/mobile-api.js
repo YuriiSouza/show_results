@@ -373,6 +373,19 @@
     return true;
   }
 
+  // Tela cheia do modo registro (Erros de piso). No Android, pelo plugin nativo HubWindow (MainActivity): esconde as
+  // barras do sistema; arrastar da borda mostra por um instante. O "voltar" do Android não sai do modo registro, e ao
+  // voltar de outro app a tela cheia é refeita.
+  const HubWindow = Cap.getPlatform() === 'android' && Cap.registerPlugin ? Cap.registerPlugin('HubWindow') : null;
+  const kioskOpen = () => !!document.querySelector('.kiosk');
+  if (Cap.getPlatform() === 'android') {
+    App.addListener('backButton', ({ canGoBack }) => {
+      if (kioskOpen()) return;
+      if (canGoBack) history.back(); else App.exitApp();
+    });
+    if (HubWindow) App.addListener('resume', () => { if (kioskOpen()) HubWindow.setFullscreen({ on: true }).catch(() => {}); });
+  }
+
   window.hubApi = {
     getConfig: publicConfig,
     async saveConfig({ months }) {
@@ -409,6 +422,7 @@
     parcelAt: at => spx.atDetail(at),
     parcelStatus: async () => spx.status(),
     spxWfm: () => spx.wfm(),
+    ...(HubWindow ? { setFullscreen: on => HubWindow.setFullscreen({ on: !!on }).then(() => true) } : {}),
     // Arquivo gerado no app (CSV do Parcel e das Avarias): grava no cache e abre o "Compartilhar" do Android
     // (salvar nos arquivos, mandar no WhatsApp, e-mail…), já que o WebView não faz download por link.
     async saveFile(name, text) {

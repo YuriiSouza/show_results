@@ -206,6 +206,7 @@ T1 usa as colunas **PM** das guias e T3 as colunas **AM**; o Report Geral é o *
   - **Expedição dos fechamentos**: a mesma lógica, só com o turno (T3 = AM, T1 = PM1): Rotas do turno, NoShow e Carregamento.
   - **Expedição**: **Rotas do dia** = ATs validadas do dia; **NoShow** = rotas noshow do dia; **Carregamento T1/T3** =
     tempo médio por AT do PM/AM (`mm:ss`); **Carregamento médio** = média dos dois. O campo D-0 saiu. Nos fechamentos, **Carregamento XPT · Planejados** já vem com **4** (editável). O **Macro Aging** é só o do T1 (o título fica só "Macro Aging").
+- A caixa de **Observação** aumenta arrastando a borda de baixo (a altura fica lembrada no aparelho).
 - No computador o report é ajustado para caber na tela. No celular ele vira uma **coluna única com rolagem**,
   com campos grandes e o botão **Salvar** fixo no rodapé quando há alterações.
 
@@ -503,6 +504,7 @@ Com `CENTRAL_SHEET_URL` preenchido em `js/config.js`, o app passa a ler a **plan
     certa. Os responsáveis **não** aparecem — são calculados e gravados por trás. Sem Sessão SPX, o erro de etiquetagem
     fica sem responsável e o líder clica em **Buscar responsável** na lista do turno. Sair pede a senha do líder
     (`KIOSK_PASSWORD` em `js/config.js`; fica no código do app, então evita a saída por engano, mas não é uma trava de segurança).
+    No Android o modo registro esconde as barras do sistema e o botão voltar não sai dele.
 
 ## Recebimento por hora (grupo Piso)
 

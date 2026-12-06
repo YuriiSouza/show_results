@@ -528,7 +528,7 @@ body.report-mode .rp-stage { overflow: hidden; }
 .rpx-obs { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: center; margin: 0 14px 14px; padding: 10px 12px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
 .rpx-obs label { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; color: var(--shopee); }
-.rpx-obs textarea { text-align: left; font-weight: 500; font-size: 14px; resize: none; min-height: 44px; }
+.rpx-obs textarea { text-align: left; font-weight: 500; font-size: 14px; resize: vertical; min-height: 44px; }
 .rpx-obs.st-optional textarea { border-left-color: var(--border); }
 @media (max-width: 640px) {
   body.report-mode .range-ref, body.report-mode .lg, body.report-mode .status, body.report-mode .demo-banner { display: none; }
@@ -546,7 +546,7 @@ body.report-mode .rp-stage { overflow: hidden; }
 .rs-sum:empty { display: none; }
 .rpx-grid2 { display: grid; grid-template-columns: 1.55fr 1fr; grid-auto-rows: auto; gap: 12px; }
 .rpx-grid2 .rpx-obs { margin: 0; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-.rpx-grid2 .rpx-obs textarea { flex: 1; min-height: 70px; }
+.rpx-grid2 .rpx-obs textarea { flex: 1 0 auto; min-height: 70px; }
 .rpx-colgrid + .rpx-obs { margin-top: 0; }
 .rp-stage.flow .rpx-grid2 { grid-template-columns: 1fr; }
 .rf-select { appearance: none; -webkit-appearance: none; text-align: right; text-align-last: right; cursor: pointer;

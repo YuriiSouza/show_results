@@ -521,7 +521,31 @@ window.Reports = (() => {
       ${flow ? `<div class="rp-savebar" id="rpSavebar" hidden><span class="rp-unsaved" id="rpUnsaved"></span>
         <button class="btn-primary solid" data-rp-save id="rpSave">Salvar</button></div>` : ''}`;
     updateUnsaved();
+    obsResizable();
     requestAnimationFrame(fit);
+  }
+
+  // Observação: o usuário arrasta a borda de baixo para aumentar a caixa. A altura fica lembrada no aparelho
+  // e, ao soltar, o report é reajustado à tela.
+  const OBS_H = 'hub.rp.obsH';
+  let obsRO = null, obsT = 0;
+  function obsResizable() {
+    const ta = document.getElementById('rf-obs');
+    if (obsRO) { obsRO.disconnect(); obsRO = null; }
+    if (!ta) return;
+    try { const h = +localStorage.getItem(OBS_H); if (h >= 44 && h <= 1200) ta.style.height = `${h}px`; } catch (e) { /* sem armazenamento */ }
+    if (!window.ResizeObserver) return;
+    let first = true;
+    obsRO = new ResizeObserver(() => {
+      if (first) { first = false; return; }
+      clearTimeout(obsT);
+      obsT = setTimeout(() => {
+        if (!ta.isConnected || !ta.style.height) return;
+        try { localStorage.setItem(OBS_H, String(parseInt(ta.style.height, 10))); } catch (e) { /* sem armazenamento */ }
+        fit();
+      }, 250);
+    });
+    obsRO.observe(ta);
   }
 
   function updateUnsaved() {
