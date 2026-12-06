@@ -71,7 +71,7 @@ window.Tour = (() => {
       { el: '#rangePrev', title: 'Andar no período', text: 'As setas ‹ › movem o período sem abrir o calendário: com 1 dia selecionado, andam dia a dia. Os campos de data das telas também têm as setas.' },
       { el: '#status', title: 'Última atualização', text: `Os dados são relidos sozinhos a cada ${AUTO} minutos. Aqui aparece o horário da última leitura.` },
       { el: '#btnRefresh', title: 'Atualizar', text: 'Busca agora o que foi lançado nas planilhas e o que os outros usuários salvaram.' },
-      { el: '#btnSpx', title: 'Sessão do SPX', text: 'Liga a consulta ao SPX (rastreio do Parcel, recebimento por hora, responsável da etiquetagem). Só no computador.' },
+      { el: '#btnSpx', title: 'Sessão do SPX', text: 'Liga a consulta ao SPX (rastreio do Parcel, recebimento por hora, responsável da etiquetagem). Funciona no computador e no celular.' },
       { el: '#btnTV', title: 'Modo TV', text: `Tela cheia que troca de tela sozinha a cada ${TV} segundos, para deixar na TV do hub. <b>Esc</b> sai.` },
       { el: '#btnTheme', title: 'Tema claro ou escuro', text: 'Alterna as cores da tela. A escolha fica salva no aparelho.' },
       { el: '#btnSettings|#btnConn', title: 'Configurações e atualizações', text: 'Conta Google, a planilha do seu hub e a versão do app. As <b>atualizações chegam sozinhas</b>: ao abrir, o app procura uma versão nova e avisa; no computador ela é instalada ao reiniciar. Também dá para clicar em <b>Procurar atualização</b>.' },
@@ -170,7 +170,7 @@ window.Tour = (() => {
       { el: '#main [data-pc="demo"]', title: 'Ver um exemplo', text: 'Mostra a tela com dados fictícios.' },
       { el: '#main .pc-tabs', title: 'Três partes', text: '<b>Relatório de contagem</b> (o arquivo), <b>Rastreio</b> (o resultado do SPX) e <b>Histórico</b> por operador.' },
       { el: '#main [data-pc="only-missing"]', title: '2. Filtrar os Missing', text: 'Atalho para ficar só com os pacotes missing. Cada coluna também tem filtro.' },
-      { el: '#main [data-pc="run"]', title: '3. Consultar rastreio', text: 'O app consulta o SPX e traz <b>operador do missing</b>, AT anterior, gaiola e motorista. Só no computador, com a Sessão SPX.' },
+      { el: '#main [data-pc="run"]', title: '3. Consultar rastreio', text: 'O app consulta o SPX e traz <b>operador do missing</b>, AT anterior, gaiola e motorista. Precisa da Sessão SPX (computador ou celular).' },
       { el: '#main [data-pc-tab="hist"]', title: 'Histórico por operador', text: 'Depois de <b>Salvar resultado</b>, mostra quantos pacotes cada operador teve no período, para o feedback.' },
     ],
     'parcel:req': [
@@ -301,7 +301,7 @@ window.Tour = (() => {
       { el: '#avBr', title: 'BR', text: 'Bipe (leitor) ou digite a BR e tecle Enter: o app busca no SPX quem recebeu o pacote no hub. No celular, ou sem Sessão SPX, o responsável fica pendente.' },
       { el: '#main .av-chips', title: 'Origem, tipo e setor', text: 'Obrigatórios: origem (Hub, XPT, SOC), tipo (Líquida, Cortante, Outra) e o setor onde a avaria foi vista.' },
       { el: '#main [data-av="save"]', title: 'Salvar ocorrência', text: 'Salva na planilha-base. BR já registrada no mesmo dia pede confirmação. Pacote que nunca passou pelo hub (avaria vista antes de receber) fica no nome de quem enviou.' },
-      { el: card('Avarias do dia'), title: 'Avarias do dia', text: 'O que foi registrado no dia. <b>Buscar responsáveis</b> completa as pendentes (no computador, com a Sessão SPX).' },
+      { el: card('Avarias do dia'), title: 'Avarias do dia', text: 'O que foi registrado no dia. <b>Buscar responsáveis</b> completa as pendentes (com a Sessão SPX, no computador ou no celular).' },
     ],
     'avarias:hist': [
       { el: '#main .av-filters', title: 'Filtros', text: 'Busca por BR ou colaborador, origem, tipo, setor e tratativa. O período é o do filtro do topo.' },
