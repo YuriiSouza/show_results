@@ -31,6 +31,7 @@ window.Base = (() => {
   let parcels = new Map(); // "iso" -> { date, status, user, at, items: [{ c, s, op, mt, at, cage, dn, di, dest, dmg }] }
   let indic = new Map();   // "iso|indicador" -> { v (null = apagado), user, at }
   let hses = new Map();    // "AAAA-MM" -> { month, user, at, hse }
+  let reunioes = new Map(); // id -> { id, nome, cfg, user, at, removed }
   let noshows = new Map(); // "iso|turno|AT" -> { status: confirmado | erro, obs, user, at }
   let avarias = new Map(); // id -> { id, date, br, origem, tipo, setor, obs, resp, recebidoEm, trat, acao, evid, status, user, at, detail }
   let loadedAt = 0;
@@ -195,7 +196,51 @@ window.Base = (() => {
     if (cur && when < cur.at) return;
     noshows.set(key, { status: val, obs, user: who, at: when });
   }
-  const APPLY = { NoShow: applyNoShowRow, Indicadores: applyIndRow, HSE: applyHseRow, Avarias: applyAvariaRow, RecebimentoHora: applyRecebRow, Reports: applyReportRow, Audit: applyAuditRow, Parcel: applyParcelRow, MapaPiso: applyMapaRow, ErrosPiso: applyErroRow };
+  // Reunioes: ID, Nome, Status, Usuário, Gravado em, Configuração (JSON em pedaços).
+  function applyReuniaoRow(r) {
+    const c = r.map(x => (x == null ? '' : String(x)));
+    const [id, nome, st, who, at] = c;
+    if (!id) return;
+    const cur = reunioes.get(id);
+    if (cur && at < cur.at) return;
+    let cfg = null;
+    try { const js = c.slice(5).join(''); cfg = js ? JSON.parse(js) : null; } catch (e) { return; }
+    reunioes.set(id, { id, nome, cfg, user: who, at, removed: st === 'excluido' });
+  }
+  const APPLY = { Reunioes: applyReuniaoRow, NoShow: applyNoShowRow, Indicadores: applyIndRow, HSE: applyHseRow, Avarias: applyAvariaRow, RecebimentoHora: applyRecebRow, Reports: applyReportRow, Audit: applyAuditRow, Parcel: applyParcelRow, MapaPiso: applyMapaRow, ErrosPiso: applyErroRow };
+
+  function applyData(data, ID) {
+    reports = new Map(); audits = new Map(); parcels = new Map(); recebs = new Map(); mapaHist.clear(); mapas = new Map(); erros = new Map();
+    avarias = new Map(); indic = new Map(); hses = new Map(); noshows = new Map(); reunioes = new Map();
+    (data.noshow || []).forEach(applyNoShowRow);
+    (data.reunioes || []).forEach(applyReuniaoRow);
+    (data.indicadores || []).forEach(applyIndRow);
+    (data.hse || []).forEach(applyHseRow);
+    (data.reports || []).forEach(applyReportRow);
+    (data.audit || []).forEach(applyAuditRow);
+    (data.parcel || []).forEach(applyParcelRow);
+    (data.mapa || []).forEach(r => { applyMapaRow(r); histMapaRow(r); });
+    (data.erros || []).forEach(applyErroRow);
+    (data.receb || []).forEach(applyRecebRow);
+    (data.avarias || []).forEach(applyAvariaRow);
+    // O que ainda está na fila (não enviado) vale por cima do que veio da planilha (só o que é desta planilha).
+    ls.get('basePending', []).filter(op => target(op) === ID).forEach(op => op.rows.forEach(APPLY[op.tab] || (() => {})));
+  }
+  // Abertura rápida: aplica a última leitura guardada no aparelho (se houver) sem esperar a rede. Devolve a data dela.
+  let cachedFrom = '';
+  const whoAmI = () => String((window.Central && window.Central.email && window.Central.email()) || '').toLowerCase();
+  async function loadCached() {
+    await ready;
+    if (!enabled() || loadedAt || !api.cacheGet) return '';
+    try {
+      const ID = curId(), snap = await api.cacheGet(`base-${ID}`);
+      // Só a mesma conta que leu (outra pessoa no mesmo computador espera a leitura com o acesso dela).
+      if (!snap || !snap.data || loadedAt || !snap.who || snap.who !== whoAmI()) return '';
+      applyData(snap.data, ID);
+      cachedFrom = snap.at || '';
+      return cachedFrom;
+    } catch (e) { return ''; }
+  }
 
   // Ao entrar numa tela, só relê a planilha-base se a última leitura tiver mais de PASSIVE_TTL (o Atualizar do topo, a
   // atualização automática e o salvamento do mapa forçam a leitura). Cada leitura traz todas as abas da planilha-base.
@@ -215,20 +260,10 @@ window.Base = (() => {
         if (ensured !== ID) { if (ls.get('baseEnsured', '') !== ek) { await api.baseEnsure(ID); ls.set('baseEnsured', ek); } ensured = ID; }
         await flush();
         const data = await api.baseRead(ID);
-        reports = new Map(); audits = new Map(); parcels = new Map(); recebs = new Map(); mapaHist.clear(); mapas = new Map(); erros = new Map();
-        avarias = new Map(); indic = new Map(); hses = new Map(); noshows = new Map();
-        (data.noshow || []).forEach(applyNoShowRow);
-        (data.indicadores || []).forEach(applyIndRow);
-        (data.hse || []).forEach(applyHseRow);
-        data.reports.forEach(applyReportRow);
-        data.audit.forEach(applyAuditRow);
-        (data.parcel || []).forEach(applyParcelRow);
-        (data.mapa || []).forEach(r => { applyMapaRow(r); histMapaRow(r); });
-        (data.erros || []).forEach(applyErroRow);
-        (data.receb || []).forEach(applyRecebRow);
-        (data.avarias || []).forEach(applyAvariaRow);
-        // O que ainda está na fila (não enviado) vale por cima do que veio da planilha (só o que é desta planilha).
-        ls.get('basePending', []).filter(op => target(op) === ID).forEach(op => op.rows.forEach(APPLY[op.tab] || (() => {})));
+        applyData(data, ID);
+        cachedFrom = '';
+        // Guarda a leitura no aparelho: na próxima abertura a tela monta na hora com ela, enquanto a planilha é lida.
+        if (api.cacheSet) api.cacheSet(`base-${ID}`, { at: nowIso(), who: whoAmI(), data }).catch(() => {});
         loadedAt = Date.now(); endT();
         const pend = ls.get('basePending', []).length;
         setStatus(pend ? 'pending' : 'ok', pend ? `${pend} envio(s) pendente(s)` : 'Sincronizado');
@@ -497,6 +532,21 @@ window.Base = (() => {
     applyNoShowRow(row);
     queue('NoShow', [row]);
   }
+  // Reuniões (tela Reuniões): apresentações salvas na planilha do hub, para toda a equipe.
+  const reuniaoList = () => [...reunioes.values()].filter(x => !x.removed && x.cfg).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  async function reuniaoSave(id, nome, cfg) {
+    const json = JSON.stringify(cfg || {});
+    if (json.length > CHUNK * 2) throw new Error('Reunião grande demais para a planilha.');
+    const row = [id, nome, 'ativo', await ensureUser(), nowIso(), json.slice(0, CHUNK), json.slice(CHUNK)];
+    applyReuniaoRow(row);
+    queue('Reunioes', [row]);
+  }
+  async function reuniaoDelete(id) {
+    const cur = reunioes.get(id);
+    const row = [id, cur ? cur.nome : '', 'excluido', await ensureUser(), nowIso(), JSON.stringify((cur && cur.cfg) || {}), ''];
+    applyReuniaoRow(row);
+    queue('Reunioes', [row]);
+  }
   // HSE do mês lançado no app (tela Lançar indicadores → HSE do mês).
   const hseByMonth = () => { const o = {}; hses.forEach(h => { if (h.hse) o[h.month] = h.hse; }); return o; };
   const hseGet = month => { const h = hses.get(month); return h && h.hse ? h.hse : null; };
@@ -541,7 +591,7 @@ window.Base = (() => {
   }
 
   return {
-    enabled, load, flush, status, recheck, isSignedIn: () => signedIn, onChange: fn => listeners.add(fn), ready, setActive,
+    enabled, load, loadCached, cachedFrom: () => cachedFrom, flush, status, recheck, isSignedIn: () => signedIn, onChange: fn => listeners.add(fn), ready, setActive,
     user, setUser, ensureUser, setAskUser: fn => { askUser = fn; },
     reportDay, setField, saveFields, clearReport, loadedAt: () => loadedAt,
     auditList, auditSave, auditDelete,
@@ -549,7 +599,7 @@ window.Base = (() => {
     recebList, recebGet, recebSave,
     mapaList, mapaGet, mapaSave, mapaHistory, erroList, erroSave, erroDelete,
     avariaList, avariaSave, avariaDelete,
-    indicadoresModel, indicadoresSave, indDiff, hseRow, parseExisting, hseGet, hseMeta, hseSave, hseByMonth, noshowGet, noshowSet, hasIndicadores: () => indic.size > 0,
+    indicadoresModel, indicadoresSave, indDiff, hseRow, parseExisting, hseGet, hseMeta, hseSave, hseByMonth, noshowGet, noshowSet, reuniaoList, reuniaoSave, reuniaoDelete, hasIndicadores: () => indic.size > 0,
     indicadorGet: (iso, path) => indic.get(`${iso}|${path}`) || null,
     sheetUrl: () => (curId() ? `https://docs.google.com/spreadsheets/d/${curId()}/edit` : ''),
   };

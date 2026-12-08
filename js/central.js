@@ -135,6 +135,11 @@ window.Central = (() => {
   }
   const signature = () => { const h = hub(); return JSON.stringify(h ? [h.id, h.nome, h.cidade, h.cfg] : null); };
 
+  function stateNow() {
+    const u = me();
+    return !u ? 'nouser' : u.status === 'inativo' ? 'inactive' : !myHubs().length ? 'nohub' : !dataFile() ? 'nofile' : 'ok';
+  }
+
   // ---------- Leitura ----------
   const on = () => !!(ID && api && api.centralRead);
   // Na abertura: aplica o que ficou guardado da última leitura.
@@ -144,6 +149,7 @@ window.Central = (() => {
     if (!cache) return;
     email = cache.email || '';
     parse(cache.data || {});
+    state = stateNow();
     applyConfig(hub());
   })();
 
@@ -170,8 +176,7 @@ window.Central = (() => {
       // Sem rede: segue com o que ficou guardado (se houver).
       if (!ls.get('central', null)) { state = 'error'; emit(); return { reload: false }; }
     }
-    const u = me();
-    state = !u ? 'nouser' : u.status === 'inativo' ? 'inactive' : !myHubs().length ? 'nohub' : !dataFile() ? 'nofile' : 'ok';
+    state = stateNow();
     applyConfig(hub());
     emit();
     return { reload: before != null && before !== signature() };
@@ -286,13 +291,13 @@ window.Central = (() => {
   function setHub(id) { ls.set('hub', id); }
 
   return {
-    on, init, state: () => state, error: () => error, email: () => email, me, role, isAdmin, readOnly, ROLES, MULTI, READONLY,
+    on, init, hasCache: () => !!ls.get('central', null), loadedAt: () => loadedAt, state: () => state, error: () => error, email: () => email, me, role, isAdmin, readOnly, ROLES, MULTI, READONLY,
     canManage, canEdit, grantRoles, grantHubs, visibleUsers, pending,
     hub, myHubs, setHub, dataFile, dataId, year,
     users: () => [...users.values()].sort((a, b) => a.email.localeCompare(b.email)),
     hubs: () => [...hubs.values()].sort((a, b) => a.id.localeCompare(b.id)),
     files: () => [...files.values()].sort((a, b) => (a.hub + a.ano).localeCompare(b.hub + b.ano)),
-    saveUser, saveHub, saveFile, createFile, setOwnRole, SELF_ROLES, fileTitle, onChange: fn => listeners.add(fn), loadedAt: () => loadedAt,
+    saveUser, saveHub, saveFile, createFile, setOwnRole, SELF_ROLES, fileTitle, onChange: fn => listeners.add(fn),
     sheetUrl: () => (ID ? `https://docs.google.com/spreadsheets/d/${ID}/edit` : ''),
   };
 })();

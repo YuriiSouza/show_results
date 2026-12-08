@@ -83,18 +83,28 @@ function publicConfig() {
 
 // Cota do Google excedida (429) ou instabilidade (500/502/503): tenta de novo até 3 vezes, esperando 1 s, 2 s e 4 s
 // (mais um pouco de acaso, para os aparelhos não tentarem todos juntos).
-async function httpFetch(url, opts) {
+// Rede lenta ou que cai no meio: cada tentativa tem limite de tempo (sem isso o app podia ficar esperando para sempre).
+// Tempo esgotado ou queda de conexão: tenta de novo até 2 vezes. A leitura da resposta também conta no limite.
+const NET_TIMEOUT_MS = 45000;
+async function httpFetch(url, opts, timeoutMs = NET_TIMEOUT_MS) {
   for (let k = 0; ; k++) {
     let res;
-    try { res = await fetch(url, opts); }
-    catch (e) { throw new Error('Sem conexão com o Google. Verifique a internet do computador.'); }
-    if (![429, 500, 502, 503].includes(res.status) || k >= 3) return res;
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      res = await fetch(url, { ...opts, signal: ctrl.signal });
+      const text = await res.text();   // lê o corpo ainda dentro do limite de tempo
+      clearTimeout(timer);
+      if (![429, 500, 502, 503].includes(res.status) || k >= 3) return new Response([101, 204, 205, 304].includes(res.status) ? null : text, { status: res.status, headers: res.headers });
+    } catch (e) {
+      clearTimeout(timer);
+      if (k >= 2) throw new Error(ctrl.signal.aborted ? 'O Google demorou demais para responder (internet lenta). Tente de novo.' : 'Sem conexão com o Google. Verifique a internet do computador.');
+    }
     await new Promise(r => setTimeout(r, 1000 * 2 ** k + Math.random() * 1000));
   }
 }
 
-async function sheetsGet(url, token) {
-  const res = await httpFetch(url, { headers: { Authorization: 'Bearer ' + token } });
+async function sheetsGet(url, token, timeoutMs) {
+  const res = await httpFetch(url, { headers: { Authorization: 'Bearer ' + token } }, timeoutMs);
   const body = await res.json().catch(() => ({}));
   if (res.ok) return body;
   if (res.status === 401) throw new Error('O login do Google expirou. Entre de novo em ⚙ Conectar planilhas.');
@@ -180,6 +190,8 @@ const BASE_TABS = {
   // HSE do mês (pessoas, checklists, ginástica, DDS e links), em JSON; vale o salvamento mais recente do mês.
   HSE: ['Mês', 'Status', 'Usuário', 'Gravado em', 'Origem', 'HSE (JSON 1)', 'HSE (JSON 2)', 'HSE (JSON 3)'],
   Avarias: ['ID', 'Data', 'BR', 'Origem', 'Tipo', 'Setor', 'Observação', 'Responsável (recebeu no hub)', 'Recebido em', 'Tratativa', 'Ação tomada', 'Evidência', 'Status', 'Usuário', 'Gravado em', 'Aparelho', 'Detalhe (JSON)'],
+  // Reuniões: apresentações montadas na tela Reuniões (indicadores e período padrão). Vale a linha mais recente de cada ID.
+  Reunioes: ['ID', 'Nome', 'Status', 'Usuário', 'Gravado em', 'Configuração (JSON 1)', 'Configuração (JSON 2)'],
 };
 // ---------- Planilha Central (multi-hub): usuários, hubs e arquivos de dados de cada hub ----------
 // Só cadastro: os dados da operação ficam na planilha de cada hub. Vale a linha mais recente de cada chave
@@ -263,17 +275,17 @@ ipcMain.handle('base:readAll', async (_e, id) => {
   const meta = await sheetsGet(`${base}?fields=properties.title,sheets.properties.title`, token);
   const tabs = (meta.sheets || []).map(x => x.properties.title).filter(t => BASE_TABS[t]);
   if (!tabs.length) return { title: meta.properties.title, tabs: {} };
-  const data = await sheetsGet(`${base}/values:batchGet?${tabs.map(t => `ranges=${q(t)}!A2:ZZ`).join('&')}&valueRenderOption=UNFORMATTED_VALUE`, token);
+  const data = await sheetsGet(`${base}/values:batchGet?${tabs.map(t => `ranges=${q(t)}!A2:ZZ`).join('&')}&valueRenderOption=UNFORMATTED_VALUE`, token, 120000);
   return { title: meta.properties.title, tabs: Object.fromEntries(tabs.map((t, k) => [t, ((data.valueRanges || [])[k] || {}).values || []])) };
 });
 ipcMain.handle('base:read', async (_e, id) => {
   const token = await baseToken();
   const base = `https://sheets.googleapis.com/v4/spreadsheets/${baseId(id)}`;
-  const data = await sheetsGet(`${base}/values:batchGet?ranges=${q('Reports')}!A2:G&ranges=${q('Audit')}!A2:U&ranges=${q('Parcel')}!A2:P&ranges=${q('MapaPiso')}!A2:M&ranges=${q('ErrosPiso')}!A2:M&ranges=${q('RecebimentoHora')}!A2:N&ranges=${q('Avarias')}!A2:Q&ranges=${q('Indicadores')}!A2:G&ranges=${q('HSE')}!A2:H&ranges=${q('NoShow')}!A2:G&valueRenderOption=UNFORMATTED_VALUE`, token);
-  const [rep, aud, par, mapa, err, rh, av, ind, hse, ns] = data.valueRanges || [];
+  const data = await sheetsGet(`${base}/values:batchGet?ranges=${q('Reports')}!A2:G&ranges=${q('Audit')}!A2:U&ranges=${q('Parcel')}!A2:P&ranges=${q('MapaPiso')}!A2:M&ranges=${q('ErrosPiso')}!A2:M&ranges=${q('RecebimentoHora')}!A2:N&ranges=${q('Avarias')}!A2:Q&ranges=${q('Indicadores')}!A2:G&ranges=${q('HSE')}!A2:H&ranges=${q('NoShow')}!A2:G&ranges=${q('Reunioes')}!A2:G&valueRenderOption=UNFORMATTED_VALUE`, token, 120000);
+  const [rep, aud, par, mapa, err, rh, av, ind, hse, ns, reu] = data.valueRanges || [];
   return { reports: (rep && rep.values) || [], audit: (aud && aud.values) || [], parcel: (par && par.values) || [],
     mapa: (mapa && mapa.values) || [], erros: (err && err.values) || [], receb: (rh && rh.values) || [], avarias: (av && av.values) || [],
-    indicadores: (ind && ind.values) || [], hse: (hse && hse.values) || [], noshow: (ns && ns.values) || [] };
+    indicadores: (ind && ind.values) || [], hse: (hse && hse.values) || [], noshow: (ns && ns.values) || [], reunioes: (reu && reu.values) || [] };
 });
 
 // Acrescenta linhas ao fim de uma guia.
@@ -347,8 +359,9 @@ ipcMain.handle('config:save', (_e, { months }) => {
 
 // Cache dos meses já lidos (meses fechados não precisam ser baixados de novo).
 const CACHE_DIR = () => path.join(DATA_DIR(), 'cache');
+// Cópia local: um mês (planilhas mensais) ou a última leitura da planilha do hub ("base-<id>"), para abrir na hora.
 const cacheFile = m => {
-  if (!/^\d{4}-\d{2}$/.test(m)) throw new Error('Mês inválido.');
+  if (!/^(\d{4}-\d{2}|base-[a-zA-Z0-9_-]{20,})$/.test(m)) throw new Error('Mês inválido.');
   return path.join(CACHE_DIR(), `${m}.json`);
 };
 ipcMain.handle('cache:get', (_e, month) => readJson(cacheFile(month), null));

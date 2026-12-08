@@ -36,6 +36,7 @@
     rpAll: '<path d="M4 4h16v16H4z"/><path d="M4 10h16M10 10v10M15 10v10"/>',
     lanc: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/><path d="M14 20h6"/>',
     consol: '<rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/>',
+    reunioes: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8M7 12l3-3 2 2 4-4"/>',
     admin: '<circle cx="9" cy="8" r="3.5"/><path d="M2 21a7 7 0 0 1 14 0"/><circle cx="18" cy="16" r="2.5"/><path d="M18 11.5v2M18 18.5v2M13.5 16h2M20.5 16h2"/>',
     report: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h6"/>',
   };
@@ -59,6 +60,8 @@
     { id: 'rpF3', group: 'Reports', label: 'Fechamento T3', daily: true, report: true, render: () => window.Reports.render('rpF3', rpCtx) },
     { id: 'rpAll', group: 'Reports', label: 'Report Geral', daily: true, report: true, render: () => window.Reports.render('rpAll', rpCtx) },
     // Multi-hub: números de todos os hubs da pessoa (Admin, Gerente e Qualidade) e cadastro de usuários e hubs (Admin).
+    // Reuniões: apresentações com os indicadores escolhidos e os dias da reunião.
+    { id: 'reunioes', group: 'Ferramentas', label: 'Reuniões', daily: false, render: () => window.Reunioes.render(ruCtx) },
     { id: 'consol', group: 'Ferramentas', label: 'Consolidado dos hubs', daily: true, visible: () => !!(window.Central && window.Central.on() && window.Central.MULTI.includes(window.Central.role()) && window.Central.myHubs().length), render: () => window.Consol.render(csCtx) },
     // Multi-hub: lançamento dos indicadores do dia (antes, nas planilhas mensais); só para quem pode gravar.
     { id: 'lanc', group: 'Ferramentas', label: 'Lançar indicadores', daily: false, visible: () => !!(window.Central && window.Central.on() && window.Central.hub() && !window.Central.readOnly()), render: () => window.Lanc.render(lcCtx) },
@@ -98,6 +101,28 @@
     return m;
   }
 
+  // Modelo dos indicadores a partir da planilha do hub (com o HSE do mês, mesmo sem indicadores lançados).
+  function baseModel() {
+    const B = window.Base;
+    const model = B.indicadoresModel() || emptyModel();
+    if (!model.hseByMonth || !Object.keys(model.hseByMonth).length) { model.hseByMonth = B.hseByMonth(); const ks = Object.keys(model.hseByMonth).sort(); model.hse = ks.length ? model.hseByMonth[ks[ks.length - 1]] : null; }
+    return model;
+  }
+
+  // Tela de abertura enquanto nada foi carregado: diz o que o app está fazendo e, se demorar, oferece tentar de novo.
+  let bootT = 0;
+  function bootMsg(text) {
+    if (state.model) return;
+    if (!document.getElementById('bootMsg')) {
+      main.innerHTML = `<div class="boot-load"><div class="boot-spin" aria-hidden="true"></div><p id="bootMsg"></p>
+        <div id="bootSlow" hidden><p class="muted">Está demorando mais que o normal (internet lenta ou instável?). O app continua tentando.</p>
+        <p><button class="btn-primary solid" data-access-retry>Tentar de novo</button></p></div></div>`;
+      clearTimeout(bootT);
+      bootT = setTimeout(() => { const el = document.getElementById('bootSlow'); if (el) el.hidden = false; }, 20000);
+    }
+    document.getElementById('bootMsg').textContent = text;
+  }
+
   // Lê uma planilha (um mês).
   async function fetchOne(url) {
     try { return await api.fetchSheets(Object.values(C.SHEETS), { spreadsheetUrl: url }); }
@@ -114,12 +139,17 @@
     if (CT && CT.on() && cfg.signedIn && CT.hub()) {
       const B = window.Base;
       await B.ready; await B.recheck(); B.setActive(true);
-      const ok = await B.load(true);
-      const model = B.indicadoresModel() || emptyModel();
-      // HSE do mês vem da guia HSE mesmo sem indicadores lançados.
-      if (!model.hseByMonth || !Object.keys(model.hseByMonth).length) { model.hseByMonth = B.hseByMonth(); const ks = Object.keys(model.hseByMonth).sort(); model.hse = ks.length ? model.hseByMonth[ks[ks.length - 1]] : null; }
       const f = CT.dataFile();
-      return { model, demo: false, fromBase: true, sources: [{ month: '', ok: !!ok, name: f ? `${CT.hub().nome || CT.hub().id} ${f.ano}` : '', error: ok ? '' : (B.status.msg || 'Falha ao ler a planilha do hub') }] };
+      const src = ok => [{ month: '', ok: !!ok, name: f ? `${CT.hub().nome || CT.hub().id} ${f.ano}` : '', error: ok ? '' : (B.status.msg || 'Falha ao ler a planilha do hub') }];
+      // Primeira leitura desde a abertura: monta a tela já com a última leitura guardada no aparelho e lê a planilha
+      // por trás (a planilha do hub pode levar dezenas de segundos numa internet lenta).
+      if (!B.loadedAt() && await B.loadCached()) {
+        const later = B.load(true).then(ok => ({ model: baseModel(), sources: src(ok) }));
+        return { model: baseModel(), demo: false, fromBase: true, sources: src(true), later };
+      }
+      bootMsg('Lendo os dados do hub…');
+      const ok = await B.load(true);
+      return { model: baseModel(), demo: false, fromBase: true, sources: src(ok) };
     }
     const months = configuredMonths(cfg);
     const keys = Object.keys(months).sort();
@@ -180,16 +210,50 @@
     return '';
   }
 
-  async function refresh({ silent = false, full = false } = {}) {
+  // Relê a planilha Central (quem entrou, quem foi liberado) sem segurar a tela: no máximo 8 s de espera.
+  async function rereadCentral(force = false) {
+    const CT = window.Central;
+    if (!CT || !CT.on() || CT.state() === 'off') return;
+    if (!force && Date.now() - CT.loadedAt() < 20000) return;
+    const before = CT.canManage() ? CT.pending().map(u => u.email).join('|') : '';
+    const r = await Promise.race([CT.init(), new Promise(res => setTimeout(() => res(null), 8000))]);
+    if (r && r.reload) { location.reload(); return; }
+    if (CT.canManage()) {
+      const now = CT.pending();
+      const novos = now.filter(u => !before.split('|').includes(u.email));
+      if (novos.length && before !== now.map(u => u.email).join('|')) toast(`${novos.length === 1 ? `${novos[0].nome || novos[0].email} entrou e aguarda` : `${novos.length} pessoas aguardam`} liberação de hub (Ferramentas → Usuários e hubs).`);
+    }
+  }
+  // Quem está sem hub (ou sem cadastro) espera aqui: o app confere a Central a cada 20 s e entra sozinho quando liberarem.
+  let waitT = 0;
+  function waitAccess() {
+    clearTimeout(waitT);
+    waitT = setTimeout(async () => {
+      const CT = window.Central;
+      if (!accessBlock()) return;
+      const was = CT.state();
+      await Promise.race([CT.init(), new Promise(res => setTimeout(res, 15000))]).catch(() => {});
+      if (!accessBlock()) { location.reload(); return; }
+      // Mudou de situação (ex.: o cadastro entrou e agora falta só liberar o hub): mostra a tela nova, sem perder o que está sendo digitado.
+      if (CT.state() !== was && !(document.activeElement && document.activeElement.id === 'accRole')) { refresh({ silent: true }); return; }
+      waitAccess();
+    }, 20000);
+  }
+
+  async function refresh({ silent = false, full = false, central = false } = {}) {
     if (state.loading) return;
     const endTimer = window.AppLog ? window.AppLog.timer('refresh', full ? 'Recarregar todos os dados' : 'Atualizar os dados') : () => {};
+    if (state.model || central) await rereadCentral(central);
     const blocked = accessBlock();
-    if (blocked) { main.innerHTML = blocked; $('tabs').innerHTML = ''; $('filters').classList.add('hidden'); setStatus('err', 'Sem acesso'); return; }
+    if (blocked) {
+      main.innerHTML = blocked.replace('</div>', '<p class="muted small">O app confere sozinho a cada 20 segundos e abre assim que o acesso for liberado.</p></div>');
+      $('tabs').innerHTML = ''; $('filters').classList.add('hidden'); setStatus('err', 'Sem acesso'); waitAccess(); return;
+    }
     state.loading = true;
     setStatus('loading', full ? 'Recarregando todos os meses…' : 'Atualizando…');
     $('btnRefresh').classList.add('loading');
     try {
-      const { model, demo, sources, fromBase } = await fetchData({ full });
+      const { model, demo, sources, fromBase, later } = await fetchData({ full });
       if (window.Base && !fromBase) { await window.Base.ready; await window.Base.recheck(); window.Base.setActive(!demo); await window.Base.load(true); }
       state.model = model;
       state.demo = demo;
@@ -214,6 +278,21 @@
       if (bad.length && window.AppLog) window.AppLog.warn('falha', `Atualizar: ${bad.map(x => x.error).join(' · ')}`.slice(0, 400));
       if (bad.length) toast(fromBase ? bad[0].error : `${bad.length} mês(es) com erro: ${bad.map(x => `${monthName(x.month)} — ${x.error}`).join(' · ')}`, true);
       else if (!silent) toast(demo ? 'Dados de exemplo carregados' : full ? 'Todos os meses recarregados' : 'Dados atualizados da planilha');
+      // Abriu com a cópia guardada no aparelho: mostra de quando ela é e troca pelos dados da planilha quando chegarem.
+      if (later) {
+        const when = window.Base.cachedFrom();
+        setStatus('loading', `Atualizando com a planilha… (mostrando a leitura de ${when ? new Date(when).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'antes'})`);
+        later.then(({ model: m2, sources: s2 }) => {
+          state.model = m2; state.sources = s2; state.updatedAt = new Date();
+          initRange();
+          const okNow = s2.every(x => x.ok);
+          setStatus(okNow ? 'ok' : 'err', okNow ? `Atualizado às ${state.updatedAt.toLocaleTimeString('pt-BR')}` : (s2[0].error || 'Falha ao ler a planilha do hub'));
+          $('footInfo').textContent = `Fonte: planilha ${state.sheetName || 'do hub'} · ${state.model.dates.length} dias · leitura em ${state.updatedAt.toLocaleString('pt-BR')}`;
+          const typing2 = document.activeElement && document.activeElement.closest && document.activeElement.closest('#rpStage, .lanc, form, input, textarea, select');
+          if (!typing2 && !document.querySelector('.reu-show, .kiosk')) renderAll();
+          if (!okNow) toast(`Não foi possível atualizar com a planilha agora: ${s2[0].error}. Mostrando a última leitura guardada.`, true);
+        }).catch(() => {});
+      }
     } catch (err) {
       console.error(err);
       setStatus('err', 'Falha ao atualizar');
@@ -431,6 +510,7 @@
   // Contexto da Administração (js/admin.js).
   const lcCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'lanc', rebuild: () => refresh({ silent: true }) };
   const csCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'consol', range: () => uiCtx.range() };
+  const ruCtx = { main, card, head, empty, kpi, model: () => state.model, toast: (...a) => toast(...a), isActive: () => state.tab === 'reunioes' };
   const adCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'admin', refresh: () => refresh() };
 
   // Créditos no rodapé de cada tela.
@@ -478,7 +558,7 @@
 
     main.innerHTML = head('Visão geral', periodText()) +
       `<div class="kpis">${[
-        kpi('Volume recebido', f.int(r.total[iR]), [dayTag(iR), delta(r.total[iR], r.total, iR),
+        kpi(`Volume recebido${m.dates[iR] ? ` (${m.dates[iR].slice(0, 5)})` : ''}`, f.int(r.total[iR]), [delta(r.total[iR], r.total, iR),
           r.aderencia[iR] != null ? status(r.aderencia[iR] >= META.aderenciaMin, `${f.pct(r.aderencia[iR])} do projetado`) : '']),
         kpi('Volume no período', f.int(sum(r.total)), [sub(`Média ${f.int(avgPos(r.total))}/dia`)]),
         kpi('Packed XPT', f.int(r.packedXpt[iX]), [dayTag(iX), sub(`${f.pct(r.pctXpt[iX])} do volume`)]),
@@ -933,7 +1013,7 @@
     }
     document.title = `Dashboard ${C.HUB_NAME}`;
 
-    $('btnRefresh').addEventListener('click', () => refresh());
+    $('btnRefresh').addEventListener('click', () => refresh({ central: true }));
     $('btnTour').addEventListener('click', () => {
       document.body.classList.remove('nav-open');
       if (!window.Tour.start(state.tab)) window.Tour.start('geral');
@@ -1279,13 +1359,26 @@
       if (api && api.setFullscreen) api.setFullscreen(true).catch(() => {});
       return c;
     })() : null;
-    // Multi-hub: lê a planilha Central antes de montar a tela (usuário, hub e configuração do hub).
-    if (window.Central && window.Central.on()) {
+    bootMsg('Abrindo…');
+    // Multi-hub: lê a planilha Central (usuário, hub e configuração do hub). Quem já abriu o app antes neste aparelho, com a
+    // mesma conta, não espera: a tela monta com a cópia guardada e a Central é lida por trás (no máximo 3 s de espera).
+    const CT = window.Central;
+    if (CT && CT.on()) {
+      bootMsg('Conferindo o seu acesso (planilha Central)…');
+      let st = null;
+      try { st = window.auth ? await window.auth.getState() : null; } catch (e) { st = null; }
+      const fast = CT.hasCache() && st && st.signedIn && String(st.email || '').toLowerCase() === CT.email();
+      const before = CT.state();
       const endC = window.AppLog ? window.AppLog.timer('central', 'Ler a planilha Central') : () => {};
-      const r = await window.Central.init();
-      endC();
-      if (window.Central.state() === 'error' && window.AppLog) window.AppLog.error('falha', `Planilha Central: ${window.Central.error()}`);
-      if (r.reload) { location.reload(); return; }
+      const initP = CT.init().then(r => {
+        endC();
+        if (CT.state() === 'error' && window.AppLog) window.AppLog.error('falha', `Planilha Central: ${CT.error()}`);
+        return r;
+      });
+      const r = fast ? await Promise.race([initP, new Promise(res => setTimeout(() => res(null), 3000))]) : await initP;
+      if (r && r.reload) { location.reload(); return; }
+      // A Central terminou depois: se o acesso mudou (liberado, desativado, outro hub), reabre com o que vale agora.
+      if (!r) initP.then(r2 => { if (r2.reload || CT.state() !== before) location.reload(); }).catch(() => {});
     }
     bind();
     $('appVersion').textContent = window.APP_VERSION || '—';

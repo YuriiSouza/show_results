@@ -51,8 +51,9 @@ let cache = { token: null, exp: 0 };
 async function post(url, params) {
   let res;
   try {
-    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString() });
-  } catch (e) { throw new Error('Sem conexão com o Google. Verifique a internet do computador.'); }
+    // Limite de 30 s: rede lenta não deixa o login (nem a renovação do acesso) esperando para sempre.
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString(), signal: AbortSignal.timeout(30000) });
+  } catch (e) { throw new Error(e && e.name === 'TimeoutError' ? 'O Google demorou demais para responder (internet lenta). Tente de novo.' : 'Sem conexão com o Google. Verifique a internet do computador.'); }
   const body = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, body };
 }

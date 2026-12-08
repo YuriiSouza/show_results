@@ -343,6 +343,11 @@ window.Tour = (() => {
       { el: '#main .lc-list|#main .lc-mx', title: 'Campos', text: 'Ao lado de cada campo aparece o valor do dia anterior para comparar. Os campos em cinza são calculados (totais e presentes). <b>Enter</b> vai para o próximo campo.' },
       { el: '#main .lc-foot', title: 'Salvar', text: 'Mostra quantas alterações faltam salvar. <b>Salvar</b> grava todas as áreas de uma vez; só o que mudou vai para a planilha.' },
     ],
+    reunioes: [
+      { el: '#main .section-title', title: 'Reuniões', text: 'Monte uma vez os indicadores que você sempre leva para uma reunião (ex.: volume, PHD e DS) e o período padrão. As reuniões ficam na planilha do hub, para toda a equipe.' },
+      { el: '#main [data-ru="new"]', title: 'Nova reunião', text: 'Dê um nome, escolha o período padrão (ontem, últimos 7 dias, semana passada…) e clique nos indicadores na ordem em que vai apresentar.' },
+      { el: '#main [data-ru="show"]', title: 'Apresentar', text: 'Abre a reunião: escolha o período ou as datas, tire os dias que não entram clicando neles e use o <b>Modo apresentação</b> (tela cheia, um slide por indicador; setas ← → e Esc).' },
+    ],
     consol: [
       { el: '#main .section-title', title: 'Consolidado dos hubs', text: 'Os principais números de todos os hubs que você acompanha, no período do filtro do topo, lidos da planilha de cada hub.' },
       { el: '#main .kpis', title: 'Totais', text: 'Volume, avarias (e quantas em aberto), erros de piso e Parcel sem AT somados de todos os hubs.' },
