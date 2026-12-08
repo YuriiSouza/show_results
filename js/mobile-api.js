@@ -156,18 +156,33 @@
 
   // Cota do Google excedida (429) ou instabilidade (500/502/503): tenta de novo até 3 vezes, esperando 1 s, 2 s e 4 s
   // (mais um pouco de acaso, para os aparelhos não tentarem todos juntos).
-  async function httpFetch(url, opts) {
+  // Rede lenta ou que cai no meio: cada tentativa tem limite de tempo (a leitura da resposta também conta) e, se
+  // esgotar ou a conexão cair, tenta de novo até 2 vezes. Sem isso o app podia ficar carregando para sempre.
+  const NET_TIMEOUT_MS = 45000;
+  async function httpFetch(url, opts, timeoutMs = NET_TIMEOUT_MS) {
     for (let k = 0; ; k++) {
-      let res;
-      try { res = await fetch(url, opts); }
-      catch (e) { throw new Error('Sem conexão com o Google. Verifique a internet do aparelho.'); }
-      if (![429, 500, 502, 503].includes(res.status) || k >= 3) return res;
+      const ctrl = window.AbortController ? new AbortController() : null;
+      let timer, timedOut = false;
+      const limit = new Promise((_, rej) => { timer = setTimeout(() => { timedOut = true; if (ctrl) ctrl.abort(); rej(new Error('timeout')); }, timeoutMs); });
+      try {
+        const res = await Promise.race([(async () => {
+          const r = await fetch(url, { ...opts, ...(ctrl ? { signal: ctrl.signal } : {}) });
+          return { status: r.status, ok: r.ok, text: await r.text() };
+        })(), limit]);
+        clearTimeout(timer);
+        if (![429, 500, 502, 503].includes(res.status) || k >= 3) {
+          return { ok: res.ok, status: res.status, json: async () => JSON.parse(res.text), text: async () => res.text };
+        }
+      } catch (e) {
+        clearTimeout(timer);
+        if (k >= 2) throw new Error(timedOut ? 'O Google demorou demais para responder (internet lenta). Tente de novo.' : 'Sem conexão com o Google. Verifique a internet do aparelho.');
+      }
       await new Promise(r => setTimeout(r, 1000 * 2 ** k + Math.random() * 1000));
     }
   }
 
-  async function sheetsGet(url, token) {
-    const res = await httpFetch(url, { headers: { Authorization: 'Bearer ' + token } });
+  async function sheetsGet(url, token, timeoutMs) {
+    const res = await httpFetch(url, { headers: { Authorization: 'Bearer ' + token } }, timeoutMs);
     const body = await res.json().catch(() => ({}));
     if (res.ok) return body;
     const msg = (body.error && body.error.message) || '';
@@ -223,6 +238,8 @@
     // HSE do mês (pessoas, checklists, ginástica, DDS e links), em JSON; vale o salvamento mais recente do mês.
     HSE: ['Mês', 'Status', 'Usuário', 'Gravado em', 'Origem', 'HSE (JSON 1)', 'HSE (JSON 2)', 'HSE (JSON 3)'],
     Avarias: ['ID', 'Data', 'BR', 'Origem', 'Tipo', 'Setor', 'Observação', 'Responsável (recebeu no hub)', 'Recebido em', 'Tratativa', 'Ação tomada', 'Evidência', 'Status', 'Usuário', 'Gravado em', 'Aparelho', 'Detalhe (JSON)'],
+    // Reuniões: apresentações montadas na tela Reuniões (indicadores e período padrão). Vale a linha mais recente de cada ID.
+    Reunioes: ['ID', 'Nome', 'Status', 'Usuário', 'Gravado em', 'Configuração (JSON 1)', 'Configuração (JSON 2)'],
   };
   // ---------- Planilha Central (multi-hub): usuários, hubs e arquivos de dados de cada hub ----------
   // Só cadastro: os dados da operação ficam na planilha de cada hub. Vale a linha mais recente de cada chave
@@ -313,16 +330,16 @@
     const meta = await sheetsGet(`${baseUrl(id)}?fields=properties.title,sheets.properties.title`, token);
     const tabs = (meta.sheets || []).map(x => x.properties.title).filter(t => BASE_TABS[t]);
     if (!tabs.length) return { title: meta.properties.title, tabs: {} };
-    const data = await sheetsGet(`${baseUrl(id)}/values:batchGet?${tabs.map(t => `ranges=${q(t)}!A2:ZZ`).join('&')}&valueRenderOption=UNFORMATTED_VALUE`, token);
+    const data = await sheetsGet(`${baseUrl(id)}/values:batchGet?${tabs.map(t => `ranges=${q(t)}!A2:ZZ`).join('&')}&valueRenderOption=UNFORMATTED_VALUE`, token, 120000);
     return { title: meta.properties.title, tabs: Object.fromEntries(tabs.map((t, k) => [t, ((data.valueRanges || [])[k] || {}).values || []])) };
   }
   async function baseRead(id) {
     const token = await getValidAccessToken();
-    const data = await sheetsGet(`${baseUrl(id)}/values:batchGet?ranges=${q('Reports')}!A2:G&ranges=${q('Audit')}!A2:U&ranges=${q('Parcel')}!A2:P&ranges=${q('MapaPiso')}!A2:M&ranges=${q('ErrosPiso')}!A2:M&ranges=${q('RecebimentoHora')}!A2:N&ranges=${q('Avarias')}!A2:Q&ranges=${q('Indicadores')}!A2:G&ranges=${q('HSE')}!A2:H&ranges=${q('NoShow')}!A2:G&valueRenderOption=UNFORMATTED_VALUE`, token);
-    const [rep, aud, par, mapa, err, rh, av, ind, hse, ns] = data.valueRanges || [];
+    const data = await sheetsGet(`${baseUrl(id)}/values:batchGet?ranges=${q('Reports')}!A2:G&ranges=${q('Audit')}!A2:U&ranges=${q('Parcel')}!A2:P&ranges=${q('MapaPiso')}!A2:M&ranges=${q('ErrosPiso')}!A2:M&ranges=${q('RecebimentoHora')}!A2:N&ranges=${q('Avarias')}!A2:Q&ranges=${q('Indicadores')}!A2:G&ranges=${q('HSE')}!A2:H&ranges=${q('NoShow')}!A2:G&ranges=${q('Reunioes')}!A2:G&valueRenderOption=UNFORMATTED_VALUE`, token, 120000);
+    const [rep, aud, par, mapa, err, rh, av, ind, hse, ns, reu] = data.valueRanges || [];
     return { reports: (rep && rep.values) || [], audit: (aud && aud.values) || [], parcel: (par && par.values) || [],
       mapa: (mapa && mapa.values) || [], erros: (err && err.values) || [], receb: (rh && rh.values) || [], avarias: (av && av.values) || [],
-      indicadores: (ind && ind.values) || [], hse: (hse && hse.values) || [], noshow: (ns && ns.values) || [] };
+      indicadores: (ind && ind.values) || [], hse: (hse && hse.values) || [], noshow: (ns && ns.values) || [], reunioes: (reu && reu.values) || [] };
   }
   async function baseAppend(id, tab, rows) {
     writable(id);
@@ -404,7 +421,7 @@
       catch (e) { return null; }
     },
     async cacheSet(month, data) {
-      if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('Mês inválido.');
+      if (!/^(\d{4}-\d{2}|base-[a-zA-Z0-9_-]{20,})$/.test(month)) throw new Error('Mês inválido.');
       await Filesystem.writeFile({ path: `cache/${month}.json`, directory: DATA, encoding: 'utf8', data: JSON.stringify(data), recursive: true });
       return true;
     },

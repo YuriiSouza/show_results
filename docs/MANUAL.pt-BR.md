@@ -142,6 +142,19 @@ Os clients OAuth ficam em `google-oauth.local.json` na raiz do projeto (fora do 
 
 No computador o refresh token fica cifrado (`safeStorage`) na pasta de dados do usuário; no Android, no Keystore.
 
+### Abertura do app e internet lenta
+
+- Ao abrir, a tela mostra o que está acontecendo ("Conferindo o seu acesso…", "Lendo os dados do hub…"). Se passar de
+  20 segundos aparece o aviso de internet lenta com **Tentar de novo**; o app continua tentando sozinho.
+- Quem já abriu o app neste aparelho, com a mesma conta, vê os dados na hora (a última leitura fica guardada no
+  aparelho). A barra de status mostra "Atualizando com a planilha…" e a tela troca sozinha quando a leitura termina.
+- Nenhuma chamada ao Google fica esperando para sempre: depois de 45 s (2 min na leitura grande da planilha do hub)
+  o app tenta de novo e, se não der, mostra o erro.
+- **Primeiro acesso:** a pessoa entra com o Google, o app faz o cadastro e mostra **Sem hub liberado**, onde ela escolhe
+  a função. Essa tela confere a planilha Central a cada 20 s e abre os dados sozinha quando o hub for liberado.
+- **Quem libera:** o botão **Atualizar** (e a atualização automática) também relê a planilha Central. Quando alguém novo
+  entra, aparece o aviso "… aguarda liberação de hub" — é só abrir **Ferramentas → Usuários e hubs**.
+
 ## Conectar as planilhas (uma por mês)
 
 > As planilhas de **junho a dezembro de 2026** já vêm conectadas por padrão (`DEFAULT_MONTHS` em `js/config.js`).
@@ -209,6 +222,19 @@ T1 usa as colunas **PM** das guias e T3 as colunas **AM**; o Report Geral é o *
 - A caixa de **Observação** aumenta arrastando a borda de baixo (a altura fica lembrada no aparelho).
 - No computador o report é ajustado para caber na tela. No celular ele vira uma **coluna única com rolagem**,
   com campos grandes e o botão **Salvar** fixo no rodapé quando há alterações.
+
+## Reuniões (menu Ferramentas)
+
+Para quem apresenta sempre os mesmos números numa reunião.
+- **＋ Nova reunião**: nome, **período padrão** (ontem, hoje, últimos 7 dias, semana passada, esta semana, mês atual, mês
+  anterior ou escolher na hora) e os **indicadores**, na ordem da apresentação (recebimento, HC e PHD, transporte,
+  inventário e reversa).
+- **▶ Apresentar**: escolha o período ou as datas (De / Até) e clique num dia para tirar ou pôr de volta. Mostra a tabela
+  com os dias lado a lado e a coluna **Período** (soma, média ou último dia, conforme o indicador; % e PHD são ponderados),
+  em verde/vermelho pela meta, e um gráfico por indicador.
+- **⛶ Modo apresentação**: tela cheia, um slide de resumo e um por indicador (← → ou os botões; Esc sai).
+- As reuniões ficam na guia **Reunioes** da planilha do hub (vale a gravação mais recente de cada ID; excluir só marca a
+  linha) e aparecem para toda a equipe. Gerente (só consulta) apresenta, mas não cria nem altera.
 
 ## Planilha-base compartilhada (reports e Audit de todos os usuários)
 
