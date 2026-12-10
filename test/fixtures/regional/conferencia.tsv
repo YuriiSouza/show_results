@@ -1,0 +1,9 @@
+Tempo de Conferência e Ociosidade														DATA:	12/8/2026
+	CON		Base:	https://docs.google.com/spreadsheets/d/exemplo/edit
+
+	Consolidado YMS											Auditoria
+	#	Hub	Giro de AT	Tempo Medio	Deslocamento até bancada	Operação em bancada	Setup de gaiola	Auditoria de pacotes	Tempo até finalização	Ociosidade (sem driver)		Pacotes / Minuto
+1	1	LM Hub_MS_Campo Grande	2.5	0:21:14	0:03:17	0:17:57	0:03:50	0:08:40	0:05:26	0:00:00		12.5
+12	12	LM Hub_GO_Anápolis	5.2	0:11:26	0:02:05	0:09:21	0:01:09	0:06:05	0:02:07	0:00:00		16.5
+16	16	LM Hub_MS_Três Lagoas	-		0:01:05	0:29:54	0:00:11	0:04:29	0:25:14	-		17.9
+	CON	Regional CON	4.78	0:15:10	0:01:53	0:13:06	0:01:19	0:06:26	0:06:10	0:00:23		15.0

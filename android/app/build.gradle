@@ -19,8 +19,8 @@ android {
         applicationId "br.hub.lgo03.dashboard"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 20008
-        versionName "2.0.8"
+        versionCode 20009
+        versionName "2.0.9"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders = [googleOAuthScheme: googleOAuthScheme]
         aaptOptions {

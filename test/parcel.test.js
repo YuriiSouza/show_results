@@ -362,6 +362,50 @@ test('recebimento por hora: horas, operadores e previsão de término', () => {
   assert.equal(R.forecast(p, from, 10000, now).done, true);
 });
 
+test('recebimento por hora: só conta as horas dentro da janela de recebimento do turno', () => {
+  global.window = { Charts: { esc: x => x }, APP_CONFIG: { RECEB_JANELAS: { AM: { inicio: '22:00', fim: '05:30' }, PM1: { inicio: '09:00', fim: '11:15' }, PM2: null } } };
+  delete require.cache[require.resolve('../js/receb.js')];
+  require('../js/receb.js');
+  const R = global.window.Receb._;
+  const h0 = R.startTs('2026-10-23', '21:00');                      // horas de 23/10 21:00 até 24/10 07:00
+  const hours = Array.from({ length: 11 }, (_, i) => ({ ts: h0 + i * 3600, total: 100 }));
+  const p = { hours, ops: [{ op: 'x', name: 'ANA', person: true, hours: hours.map(() => 10) }] };
+  // AM salvo em 23/10 (dia em que começou): janela 22:00 de 23/10 até 05:30 de 24/10 -> horas 22:00 ... 05:00 (8 horas)
+  const to = R.fimTs('2026-10-23', 'AM');
+  assert.equal(to, R.startTs('2026-10-24', '05:30'));
+  const f = R.forecast(p, R.startTs('2026-10-23', '22:00'), 1000, h0 + 11 * 3600, to);
+  assert.equal(f.recebido, 800);
+  assert.equal(f.hours[f.hours.length - 1].ts, R.startTs('2026-10-24', '05:00'));   // a hora das 05:00 entra; a das 06:00 não
+  assert.equal(f.ops[0].total, 80);
+  assert.equal(f.closed, true);
+  assert.equal(f.eta, null);                                                          // janela encerrada: sem previsão
+  // PM1 (09:00–11:15, mesmo dia) e PM2 sem janela (sem fim)
+  assert.equal(R.fimTs('2026-10-24', 'PM1'), R.startTs('2026-10-24', '11:15'));
+  assert.equal(R.fimTs('2026-10-24', 'PM2'), Infinity);
+  // Resultado salvo antes da regra: cortado no fim da janela, operadores recalculados
+  const res = { recebido: 1100, hours, ops: [{ op: 'x', name: 'ANA', person: true, total: 110, hours: hours.map(() => 10), perHour: 10 }] };
+  const c = R.clip(res, '2026-10-23', 'AM');
+  assert.equal(c.recebido, 900);                                                      // 21:00 ... 05:00 (o salvo já começava em 21:00)
+  assert.equal(c.ops[0].total, 90);
+  assert.equal(R.clip(res, '2026-10-23', 'PM2'), res);                                // sem janela: igual
+});
+
+test('lançamentos: Recebimento AM e PM sugeridos só pelas janelas do AM e do PM1', () => {
+  const ts = (iso, hm) => { const [y, m, d] = iso.split('-').map(Number), [h, mi] = hm.split(':').map(Number); return Date.UTC(y, m - 1, d, h + 3, mi) / 1000; };
+  // horas de 08/12 21:00 até 09/12 23:00, 10 pacotes cada
+  const hours = Array.from({ length: 27 }, (_, i) => ({ ts: ts('2026-12-08', '21:00') + i * 3600, total: 10 }));
+  global.window = { Charts: { esc: x => x }, AGING_NAMES: [], Base: { recebList: () => [{ at: 'x', res: { hours } }] },
+    APP_CONFIG: { RECEB_JANELAS: { AM: { inicio: '22:00', fim: '05:30' }, PM1: { inicio: '09:00', fim: '11:15' }, PM2: null } } };
+  delete require.cache[require.resolve('../js/lanc.js')];
+  require('../js/lanc.js');
+  const sug = global.window.Lanc._.recebSug('2026-12-09');
+  assert.equal(sug['rec.am'].v, 80);     // 22:00 de 08/12 ... 05:00 de 09/12
+  assert.equal(sug['rec.pm'].v, 30);     // 09:00, 10:00 e 11:00 (fora da janela do PM1 não entra)
+  assert.match(sug['rec.pm'].how, /janela do PM1: 09:00 até 11:15/);
+  global.window.APP_CONFIG.RECEB_JANELAS.PM1 = null;
+  assert.equal(global.window.Lanc._.recebSug('2026-12-09')['rec.pm'], undefined);   // PM1 sem janela: sem sugestão de PM
+});
+
 test('wfm: POST com JSON no painel de produtividade e junta as páginas', async () => {
   const { wfm } = require('../electron/parcel.js');
   _setSession({ cookie: 'a=1' });

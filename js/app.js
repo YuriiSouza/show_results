@@ -35,6 +35,8 @@
     rpF1: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M9 15l2 2 4-4"/>',
     rpAll: '<path d="M4 4h16v16H4z"/><path d="M4 10h16M10 10v10M15 10v10"/>',
     lanc: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/><path d="M14 20h6"/>',
+    regional: '<path d="M3 20h18"/><path d="M6 16l4-5 3 3 5-7"/><circle cx="18" cy="7" r="1.5"/>',
+    regimport: '<rect x="7" y="3" width="10" height="4" rx="1"/><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><path d="M9 13l2 2 4-4"/>',
     consol: '<rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/>',
     reunioes: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8M7 12l3-3 2 2 4-4"/>',
     admin: '<circle cx="9" cy="8" r="3.5"/><path d="M2 21a7 7 0 0 1 14 0"/><circle cx="18" cy="16" r="2.5"/><path d="M18 11.5v2M18 18.5v2M13.5 16h2M20.5 16h2"/>',
@@ -49,6 +51,7 @@
     { id: 'transporte', group: 'Operação', label: 'Transporte', daily: true, render: renderTransporte },
     { id: 'audit', group: 'Qualidade', label: 'Audit de gestão', daily: true, render: () => window.Audit.render(uiCtx) },
     { id: 'parcel', group: 'Qualidade', label: 'Parcel', daily: true, render: () => window.Parcel.render(pcCtx) },
+    { id: 'regional', group: 'Qualidade', label: 'Painéis regionais', daily: true, visible: () => !!(window.Central && window.Central.on() && window.Central.hub()), render: () => window.Regional.renderHub(rgCtx) },
     { id: 'avarias', group: 'Qualidade', label: 'Avarias', daily: true, render: () => window.Avarias.render(avCtx) },
     { id: 'mapa', group: 'Piso', label: 'Mapa de piso', daily: true, render: () => window.Piso.renderMapa(pisoCtx) },
     { id: 'rechora', group: 'Piso', label: 'Recebimento por hora', daily: true, render: () => window.Receb.render(rhCtx) },
@@ -62,6 +65,8 @@
     // Multi-hub: números de todos os hubs da pessoa (Admin, Gerente e Qualidade) e cadastro de usuários e hubs (Admin).
     // Reuniões: apresentações com os indicadores escolhidos e os dias da reunião.
     { id: 'reunioes', group: 'Ferramentas', label: 'Reuniões', daily: false, render: () => window.Reunioes.render(ruCtx) },
+    // Painéis regionais: o analista cola a guia do painel e o app grava o número de cada hub na planilha do hub.
+    { id: 'regimport', group: 'Ferramentas', label: 'Colar painéis regionais', daily: false, visible: () => !!(window.Central && window.Central.on() && window.Central.myHubs().length && !window.Central.readOnly()), render: () => window.Regional.renderImport(riCtx) },
     { id: 'consol', group: 'Ferramentas', label: 'Consolidado dos hubs', daily: true, visible: () => !!(window.Central && window.Central.on() && window.Central.MULTI.includes(window.Central.role()) && window.Central.myHubs().length), render: () => window.Consol.render(csCtx) },
     // Multi-hub: lançamento dos indicadores do dia (antes, nas planilhas mensais); só para quem pode gravar.
     { id: 'lanc', group: 'Ferramentas', label: 'Lançar indicadores', daily: false, visible: () => !!(window.Central && window.Central.on() && window.Central.hub() && !window.Central.readOnly()), render: () => window.Lanc.render(lcCtx) },
@@ -509,6 +514,8 @@
 
   // Contexto da Administração (js/admin.js).
   const lcCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'lanc', rebuild: () => refresh({ silent: true }) };
+  const rgCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'regional', range: () => uiCtx.range() };
+  const riCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'regimport' };
   const csCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'consol', range: () => uiCtx.range() };
   const ruCtx = { main, card, head, empty, kpi, model: () => state.model, toast: (...a) => toast(...a), isActive: () => state.tab === 'reunioes' };
   const adCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'admin', refresh: () => refresh() };
@@ -572,6 +579,7 @@
         kpi('Macro Aging T1', f.int(m.inv.ma.T1.total[iM]), [dayTag(iM), sub(`Backlog ${f.int(m.inv.ma.T1.backlog[iM])} · Lost ${f.int(m.inv.ma.T1.lost[iM])}`)]),
         kpi('On Hold', f.int(m.rev.onHold[iO]), [dayTag(iO), delta(m.rev.onHold[iO], m.rev.onHold, iO), sub(`Retorno SOC ${f.int(m.rev.retornoSoc[iO])}`)]),
       ].join('')}</div>
+      ${window.RegionalViews && window.Central && window.Central.on() ? window.RegionalViews.overview({ kpi, range: () => uiCtx.range() }) : ''}
       <div class="grid">
         ${card('ovVolume', 'Volume real × projetado', 'Recebimento total por dia', { w: 8 })}
         ${card('ovDs', 'DS e DS D0', 'Linhas tracejadas = metas', { w: 4 })}

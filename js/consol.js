@@ -39,6 +39,7 @@ window.Consol = (() => {
     const er = latest(data.erros, r => String(r[0] || ''), 10).filter(r => r[8] !== 'excluido' && inR(String(r[1]), rg));
     const pc = latest(data.parcel, r => String(r[0] || ''), 3).filter(r => r[1] !== 'excluido' && inR(String(r[0]), rg));
     return {
+      get: (iso, p) => { const x = ex.indic.get(`${iso}|${p}`); return x ? x.v : null; },
       volume: sum(m.rec.total), days, media: days ? sum(m.rec.total) / days : null,
       phd: avg(m.phd.phd), ds: avg(m.tr.ds), absPct: pres ? abs / pres : null,
       avarias: av.length, avAbertas: av.filter(r => r[9] !== 'Concluído').length,
@@ -64,8 +65,19 @@ window.Consol = (() => {
     busy = false;
     if (!ui.isActive()) return;
     const ok = res.filter(x => x.s), tot = k => ok.reduce((s, x) => s + (x.s[k] || 0), 0);
+    // Abas: Operação (lançamentos de cada hub) e as abas dos painéis regionais colados pelos analistas (js/regional-views.js).
+    const V = window.RegionalViews;
+    const tab = V ? V.consolTab() : 'ops';
+    const bar = `<div class="cs-top">${V ? V.tabsHtml(tab, 'data-cs-tab', [['ops', 'Operação']]) : ''}<button class="tool" data-cs="reload" title="Ler de novo a planilha de cada hub">↻ Ler de novo</button></div>
+      ${res.some(x => x.error) ? `<div class="rg-warn">⚠ ${res.filter(x => x.error).length} hub(s) sem leitura: ${res.filter(x => x.error).map(x => `${esc(x.h.id)} (${esc(x.error)})`).join(' · ')}</div>` : ''}`;
+    if (V && tab !== 'ops') {
+      const out = V.consol(tab, ok.map(x => ({ h: x.h, get: x.s.get })), rg, ui);
+      ui.main.innerHTML = head + bar + out.html;
+      out.charts();
+      return;
+    }
     const meta = window.APP_CONFIG.METAS || {};
-    ui.main.innerHTML = head + `<div class="card-tools" style="justify-content:flex-end;margin:-6px 0 10px"><button class="tool" data-cs="reload">↻ Ler de novo</button></div>
+    ui.main.innerHTML = head + bar + `
       <div class="kpis">${[
         ui.kpi('Volume recebido', f.int(tot('volume')), [`<span>${ok.length} de ${hubs.length} hub(s)</span>`]),
         ui.kpi('Avarias', f.int(tot('avarias')), [tot('avAbertas') ? `<span class="pill warn">${tot('avAbertas')} em aberto</span>` : '<span class="pill good">✓ nenhuma em aberto</span>']),
@@ -90,7 +102,10 @@ window.Consol = (() => {
 
   document.addEventListener('click', e => {
     if (e.target.closest('[data-cs="reload"]') && ui && ui.isActive()) render(ui, true);
+    const t = e.target.closest('[data-cs-tab]');
+    // Trocar de aba usa o que já foi lido (cache de 3 min): não consulta as planilhas de novo.
+    if (t && ui && ui.isActive() && window.RegionalViews) { window.RegionalViews.setConsolTab(t.dataset.csTab); H.destroyAll(); render(ui); }
   });
 
-  return { render };
+  return { render, clear: () => cache.clear() };
 })();
