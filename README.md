@@ -32,6 +32,7 @@ A last-mile hub receives, sorts and dispatches tens of thousands of parcels a da
 | **Floor errors** | A full-screen **kiosk mode** for operators to log sorting and labeling errors with a barcode scanner. The responsible person is worked out in the background from the floor map and the carrier's tracking events. Leaving the kiosk needs a leader password, and the kiosk comes back after a restart. |
 | **Missing-parcel investigation** | Imports the hub's count report, filters it, then queries the tracking of each parcel. For each one it finds the operator, the last assignment task, cage and driver, and outputs a ready-to-paste daily report. |
 | **Management audit** | Imports the per-shift route audit CSVs and turns them into indicators by aisle, operator, hour and validation time. Only the computed summary is stored, not the raw rows. |
+| **Regional panels** | Analysts copy a whole tab of the regional spreadsheet (Ctrl+A, Ctrl+C) and paste it into the app. The app recognises the panel (Parcel Sweeper, wrong route, leftover, check and idle time, LM productivity, auto add, dispatch ops clock, inventory aging > 24 h and the **HSE panel**). It finds each hub by code or station name and saves that hub's numbers in its own sheet. Each hub sees its own numbers; the consolidated view shows all hubs side by side, plus the HSE panel (SPI, DDS, workplace exercise, active care, safety walk, OPAs). |
 | **Damages** | Registration with a barcode scanner, automatic owner lookup, follow-up workflow (open → in analysis → done) and a dashboard. |
 | **Multi-hub & access control** | A central sheet lists hubs, users and data files. Users sign in with Google and register themselves. A leader then grants access per hub with a role hierarchy (Admin > Manager > Site lead > Lead > Quality > Analyst). Admins get a **consolidated view** of all hubs. |
 | **Guided tour** | A step-by-step walkthrough of every screen (the **?** button), shown automatically on first use. |
@@ -138,6 +139,8 @@ js/receb.js      receiving by hour and finish-time forecast
 js/piso.js       floor map, rotation, breaks, floor errors, kiosk mode
 js/parcel*.js    missing-parcel investigation (rules in parcel-core.js, fully unit-tested)
 js/audit.js      management audit import and analysis
+js/regional*.js  pasted regional panels and HSE panel (parsing in regional-core.js, fully unit-tested)
+js/consol.js     consolidated view of all hubs
 js/avarias.js    damages
 js/admin.js      users & hubs admin screen
 js/tour.js       guided tour

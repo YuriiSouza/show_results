@@ -1,0 +1,9 @@
+Data	12/8/2026
+
+	% inventário realizado (desconsidera o status soc_transported)										EM TESTE
+	 Parcel Sweeper
+	station_code	station_name	08/12/2026	07/12/2026	06/12/2026	05/12/2026	04/12/2026	03/12/2026	02/12/2026	QTD (Parcel dia)	>1 (Parcel dia)
+	HUB-LMS-02	LM Hub_MS_Dourados	67.08%	88.85%	97.38%	88.74%	75.52%	80.31%	90.94%	0	🔴
+	HUB-LGO-04	LM Hub_GO_Rio Verde	85.45%	86.67%	96.92%	77.72%	79.31%	87.29%	86.67%	0	🔴
+	HUB-LGO-03	LM Hub_GO_Anápolis	95.19%	95.22%	98.24%	96.58%	98.93%	99.14%	98.74%	0	🔴
+	HUB-LRO-01	LM Hub_RO_Porto Velho	98.31%	0.00%	97.99%	98.91%	83.58%	98.80%	99.03%	0	🔴

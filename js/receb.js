@@ -38,10 +38,12 @@ window.Receb = (() => {
   }
   // Início do turno (HH:MM) no dia do turno -> segundos Unix.
   const startTs = (iso, hhmm) => { const [y, m, d] = iso.split('-').map(Number), [h, mi] = (hhmm || '00:00').split(':').map(Number); return Date.UTC(y, m - 1, d, h, mi) / 1000 - OFF; };
-  // Recebido no turno, ritmo e previsão de término.
+  // Recebido no turno, ritmo e previsão de término. "to" = fim da janela de recebimento do turno: a hora que começa no fim
+  // da janela ou depois não conta (a hora vale pelo horário de início: com fim 05:30, a hora das 05:00 entra).
   // Ritmo: média das 2 últimas horas completas com recebimento; sem hora completa, a hora em andamento proporcional.
-  function forecast(parsed, from, meta, now) {
-    const hours = parsed.hours.filter(h => h.ts + 3600 > from && h.ts <= now);
+  function forecast(parsed, from, meta, now, to = Infinity) {
+    const inTurno = ts => ts + 3600 > from && ts < to;
+    const hours = parsed.hours.filter(h => inTurno(h.ts) && h.ts <= now);
     const recebido = hours.reduce((s, h) => s + h.total, 0);
     const full = hours.filter(h => h.ts + 3600 <= now && h.total > 0).slice(-2);
     const part = hours.find(h => h.ts <= now && now < h.ts + 3600);
@@ -49,20 +51,39 @@ window.Receb = (() => {
     if (full.length) { ritmo = full.reduce((s, h) => s + h.total, 0) / full.length; base = full.length === 2 ? `média de ${hm(full[0].ts)} e ${hm(full[1].ts)}` : `hora de ${hm(full[0].ts)}`; }
     else if (part && part.total) { ritmo = part.total / Math.max(0.25, (now - part.ts) / 3600); base = 'hora em andamento'; }
     const falta = meta != null ? Math.max(0, meta - recebido) : null;
-    const eta = meta == null ? null : falta === 0 ? now : ritmo ? now + Math.round(falta / ritmo * 3600) : null;
+    const closed = now >= to;   // janela encerrada: não há mais previsão
+    const eta = meta == null ? null : falta === 0 ? now : ritmo && !closed ? now + Math.round(falta / ritmo * 3600) : null;
     const ops = parsed.ops.map(o => {
-      const hs = parsed.hours.map((h, i) => ({ ts: h.ts, n: o.hours[i] })).filter(h => h.ts + 3600 > from && h.ts <= now);
+      const hs = parsed.hours.map((h, i) => ({ ts: h.ts, n: o.hours[i] })).filter(h => inTurno(h.ts) && h.ts <= now);
       const total = hs.reduce((s, h) => s + h.n, 0);
       const active = hs.filter(h => h.n > 0);
       return { op: o.op, name: o.name, person: o.person, total, hours: hs.map(h => h.n), perHour: active.length ? total / active.length : 0 };
     }).filter(o => o.total > 0).sort((a, b) => b.total - a.total);
-    return { hours, recebido, ritmo, base, falta, eta, ops, done: meta != null && falta === 0 };
+    return { hours, recebido, ritmo, base, falta, eta, ops, closed, done: meta != null && falta === 0 };
+  }
+  // Janela de recebimento do turno (RECEB_JANELAS, a mesma dos erros de etiquetagem; cada hub ajusta nas configurações).
+  // null = turno sem janela: conta desde o Início, sem fim.
+  const janela = turno => { const J = ((window.APP_CONFIG || {}).RECEB_JANELAS || {})[turno]; return J && J.inicio && J.fim ? J : null; };
+  // Fim da janela do turno salvo no dia "iso" (o dia em que o turno começou): janela que vira a noite termina no dia seguinte.
+  const fimTs = (iso, turno) => { const J = janela(turno); return J ? startTs(iso, J.fim) + (J.fim <= J.inicio ? 86400 : 0) : Infinity; };
+  // Resultado salvo cortado no fim da janela (salvamentos antigos contavam as horas depois dela).
+  function clip(res, iso, turno) {
+    const to = fimTs(iso, turno);
+    if (!res || !Array.isArray(res.hours) || !res.hours.some(h => h.ts >= to)) return res;
+    const keep = res.hours.map((h, i) => (h.ts < to ? i : -1)).filter(i => i >= 0);
+    const hours = keep.map(i => res.hours[i]);
+    const ops = (res.ops || []).map(o => {
+      const hs = keep.map(i => Number((o.hours || [])[i]) || 0), total = hs.reduce((s, n) => s + n, 0), act = hs.filter(n => n > 0).length;
+      return { ...o, hours: hs, total, perHour: act ? Math.round(total / act) : 0 };
+    }).filter(o => o.total > 0);
+    return { ...res, hours, ops, recebido: hours.reduce((s, h) => s + (Number(h.total) || 0), 0) };
   }
 
   // ---------- Tela ----------
   const st = { date: new Date().toLocaleDateString('sv-SE', { timeZone: TZ }), turno: TURNOS.includes(ls.turno) ? ls.turno : 'AM', live: null, busy: false, msg: '', timer: null };
   let ui = null, bound = false;
-  const inicio = () => (ls.inicio && ls.inicio[st.turno]) || INICIO[st.turno];
+  const inicio = () => { const J = janela(st.turno); return J ? J.inicio : (ls.inicio && ls.inicio[st.turno]) || INICIO[st.turno]; };
+  const janTxt = J => `${J.inicio} – ${J.fim}${J.fim <= J.inicio ? ' (dia seguinte)' : ''}`;
   // Dia do turno: o dia em que ele começou. Turno da noite (início a partir das 18:00) consultado de madrugada
   // ainda é o turno de ontem.
   function turnoDay() {
@@ -84,10 +105,11 @@ window.Receb = (() => {
 
   // Resultado mostrado: o da consulta ao vivo (quando é deste dia/turno) ou o último salvo.
   function current() {
-    const meta = metaOf(), from = startTs(st.date, inicio());
-    if (st.live && st.live.key === `${st.date}|${st.turno}`) return { ...forecast(st.live.parsed, from, meta, st.live.at), at: st.live.at, live: true, meta, from };
+    const meta = metaOf(), from = startTs(st.date, inicio()), to = fimTs(st.date, st.turno);
+    if (st.live && st.live.key === `${st.date}|${st.turno}`) return { ...forecast(st.live.parsed, from, meta, st.live.at, to), at: st.live.at, live: true, meta, from };
     const s = saved();
-    if (s && s.res) return { ...s.res, meta, at: s.res.fetchedAt, live: false, from, done: meta != null && s.res.recebido >= meta, falta: meta != null ? Math.max(0, meta - s.res.recebido) : null };
+    const res = s && clip(s.res, st.date, st.turno);
+    if (res) return { ...res, meta, at: res.fetchedAt, live: false, from, closed: res.fetchedAt >= to, done: meta != null && res.recebido >= meta, falta: meta != null ? Math.max(0, meta - res.recebido) : null };
     return { meta, from, empty: true };
   }
 
@@ -107,7 +129,8 @@ window.Receb = (() => {
       <div class="au-bar pz-bar">
         <label>Dia <input type="date" id="rhDate" value="${st.date}"></label>
         <label>Turno <select id="rhTurno">${TURNOS.map(t => `<option ${t === st.turno ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-        <label>Início <input type="time" id="rhInicio" value="${inicio()}"></label>
+        ${janela(st.turno) ? `<label title="Janela de recebimento do turno (configurações do hub): só as horas dentro dela contam">Janela <span class="rh-jan">${esc(janTxt(janela(st.turno)))}</span></label>`
+          : `<label>Início <input type="time" id="rhInicio" value="${inicio()}"></label>`}
         <label>Pacotes a receber <input type="number" id="rhMeta" min="0" step="1" value="${r.meta != null ? r.meta : ''}" placeholder="ex.: 12000" class="rh-meta"></label>
         <div class="au-bar-right pz-actions">
           ${st.msg ? `<span class="muted small">${esc(st.msg)}</span>` : ''}
@@ -123,12 +146,13 @@ window.Receb = (() => {
 
   function body(r) {
     const pct = r.meta ? Math.min(1, r.recebido / r.meta) : null;
-    const etaTxt = r.done ? 'Concluído' : r.eta ? hm(r.eta) : '—';
-    const etaSub = r.done ? '<span class="pill good">✓ meta atingida</span>' : r.meta == null ? '<span>informe os pacotes a receber</span>'
+    const J = janela(st.turno);
+    const etaTxt = r.done ? 'Concluído' : r.closed ? 'Encerrado' : r.eta ? hm(r.eta) : '—';
+    const etaSub = r.done ? '<span class="pill good">✓ meta atingida</span>' : r.closed ? `<span>janela terminou às ${esc(J ? J.fim : '')}</span>` : r.meta == null ? '<span>informe os pacotes a receber</span>'
       : r.eta ? `<span>${isoOf(r.eta) !== isoOf(r.at) ? dm(r.eta) + ' · ' : ''}faltam ${Math.max(0, Math.round((r.eta - r.at) / 60))} min no ritmo atual</span>` : '<span>sem ritmo para calcular</span>';
     const hrs = r.hours;
     return `<div class="kpis">${[
-        ui.kpi('Recebido no turno', H.fmt.int(r.recebido), [`<span>desde ${inicio()}</span>`]),
+        ui.kpi('Recebido no turno', H.fmt.int(r.recebido), [`<span>${J ? `janela ${esc(janTxt(J))}` : `desde ${inicio()}`}</span>`]),
         ui.kpi('A receber', r.meta != null ? H.fmt.int(r.meta) : '—', [pct != null ? `<span>${H.fmt.pct(pct, 0)} recebido</span>` : '']),
         ui.kpi('Falta', r.falta != null ? H.fmt.int(r.falta) : '—', [pct != null ? `<div class="progress"><span style="width:${pct * 100}%"></span></div>` : '']),
         ui.kpi('Ritmo', r.ritmo ? `${H.fmt.int(r.ritmo)}/h` : '—', [r.base ? `<span>${esc(r.base)}</span>` : '']),
@@ -242,7 +266,7 @@ window.Receb = (() => {
     if (!baseOn()) { el.innerHTML = ui.empty('O dashboard usa os turnos salvos na planilha-base: entre com a conta Google.'); return; }
     const rg = ui.range();
     const per = rg.from === rg.to ? brShort(rg.from) : `${brShort(rg.from)} a ${brShort(rg.to)}`;
-    const inPer = B().recebList().filter(x => x.date >= rg.from && x.date <= rg.to && x.res);
+    const inPer = B().recebList().filter(x => x.date >= rg.from && x.date <= rg.to && x.res).map(x => ({ ...x, res: clip(x.res, x.date, x.turno) }));
     const fT = new Set(Array.isArray(ls.dTurnos) ? ls.dTurnos : []);
     const chip = (k, l, on, n) => `<button class="chip ${on ? 'active' : ''}" data-rh-t="${k}">${l}${n != null ? ` <b>${n}</b>` : ''}</button>`;
     const filtros = `<div class="pc-filters pd-filters"><span class="pd-flabel">Turno</span>${chip('all', 'Todos', !fT.size)}${TURNOS.map(t => chip(t, t, fT.has(t), inPer.filter(x => x.turno === t).length)).join('')}
@@ -393,5 +417,5 @@ window.Receb = (() => {
     });
   }
 
-  return { render, _: { parse, forecast, startTs } };
+  return { render, clip, _: { parse, forecast, startTs, fimTs, clip } };
 })();

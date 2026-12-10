@@ -83,24 +83,27 @@ window.Lanc = (() => {
   const readOnly = () => !B().enabled() || !!(CT() && CT().readOnly());
 
   // ---------- Sugestões (de outras telas do app) ----------
-  // Recebimento AM/PM: Recebimento por hora, separado pela janela do AM (ex.: das 22:00 da véspera até 05:30); o resto do dia
-  // (de 05:30 até o início do AM seguinte) é PM. A hora vale pelo horário de início (05:00–06:00 entra no AM se o fim é 05:30).
+  // Recebimento AM/PM: Recebimento por hora dentro da janela de recebimento de cada turno (RECEB_JANELAS): AM = janela do AM
+  // (ex.: das 22:00 da véspera até 05:30), PM = janela do PM1 (ex.: 09:00–11:15). O que chega fora das janelas não entra.
+  // A hora vale pelo horário de início (05:00–06:00 entra no AM se o fim é 05:30). Janela que vira a noite começa na véspera.
   // Avaria HUB/SOC: tela Avarias do dia, pela origem. Transporte: Audit de gestão do dia (rotas, SPR e noshow validado).
   const OFF_H = 3;   // fuso do hub (UTC−3)
   const tsAt = (iso, hhmm, plusDays = 0) => { const [y, m, d] = iso.split('-').map(Number), [h, mi] = hhmm.split(':').map(Number); return Date.UTC(y, m - 1, d + plusDays, h + OFF_H, mi) / 1000; };
-  const hhmm = ts => new Date((ts - OFF_H * 3600) * 1000).toISOString().slice(11, 16);
   function recebSug(iso) {
-    const J = ((window.APP_CONFIG || {}).RECEB_JANELAS || {}).AM;
-    if (!J || !J.inicio || !J.fim || !B().recebList) return {};
+    const JS = (window.APP_CONFIG || {}).RECEB_JANELAS || {};
+    const ok = x => !!(x && x.inicio && x.fim);
+    const J = ok(JS.AM) ? JS.AM : null, P = ok(JS.PM1) ? JS.PM1 : null;
+    if ((!J && !P) || !B().recebList) return {};
     const buckets = new Map();   // hora -> { total, at } (vale o salvamento mais recente que tem a hora)
     B().recebList().forEach(x => ((x.res && x.res.hours) || []).forEach(h => { const cur = buckets.get(h.ts); if (!cur || x.at > cur.at) buckets.set(h.ts, { total: Number(h.total) || 0, at: x.at }); }));
-    const amFrom = tsAt(iso, J.inicio, J.inicio > J.fim ? -1 : 0), amTo = tsAt(iso, J.fim);
-    const pmTo = J.inicio > J.fim ? tsAt(iso, J.inicio) : tsAt(iso, '00:00', 1);
     const sum = (a, b) => { const hs = [...buckets.entries()].filter(([ts]) => ts >= a && ts < b); return hs.length ? { v: hs.reduce((n, [, h]) => n + h.total, 0), n: hs.length } : null; };
-    const am = sum(amFrom, amTo), pm = sum(amTo, pmTo), out = {};
+    const night = x => x.inicio > x.fim;
+    const win = x => sum(tsAt(iso, x.inicio, night(x) ? -1 : 0), tsAt(iso, x.fim));
     const d0 = iso => brDate(iso).slice(0, 5);
-    if (am) out['rec.am'] = { v: am.v, how: `Recebimento por hora · ${am.n} h entre ${J.inicio} de ${d0(shift(iso, J.inicio > J.fim ? -1 : 0))} e ${J.fim}` };
-    if (pm) out['rec.pm'] = { v: pm.v, how: `Recebimento por hora · ${pm.n} h de ${J.fim} até ${hhmm(pmTo)}` };
+    const desc = (x, n, t) => `Recebimento por hora · ${n} h na janela do ${t}: ${x.inicio}${night(x) ? ` de ${d0(shift(iso, -1))}` : ''} até ${x.fim}`;
+    const am = J && win(J), pm = P && win(P), out = {};
+    if (am) out['rec.am'] = { v: am.v, how: desc(J, am.n, 'AM') };
+    if (pm) out['rec.pm'] = { v: pm.v, how: desc(P, pm.n, 'PM1') };
     return out;
   }
   function avariaSug(iso) {
@@ -361,5 +364,5 @@ window.Lanc = (() => {
   }
 
   const hasDraft = () => typed().length > 0 || HS().dirty();
-  return { render, hasDraft, _: { AREAS, FIELDS } };
+  return { render, hasDraft, _: { AREAS, FIELDS, recebSug } };
 })();

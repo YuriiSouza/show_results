@@ -1,0 +1,9 @@
+Painel Ops clock			Base (SPX):	https://docs.google.com/spreadsheets/d/exemplo/edit																Data:	12/8/2026
+	CON	(Em Teste)
+
+		08/12/2026	Data	Geral	Onda AM		Onda PM														Ops Clock
+	#	Code	Hub	Expedição	Início	Final	Início	Final		Label 1st Sort.	Início 1st Sort.	Tempo de Setup
+	1	HUB-LMT-01	LM Hub_MT_Cuiabá_01	-	0:00	0:00	0:00	0:00		0:15:00	-	0:00:00									1) O Indicador Ops clock (%) considera os valores que vem já
+	2	HUB-LDF-05	LM Hub_DF_Brasília_SIA	66.98%	5:49	10:45	13:05	16:34		0:15:00	-	0:00:00									 consolidados da base de performance (mesmos dados
+	18	HUB-LGO-03	LM Hub_GO_Anápolis	100.00%	5:40	7:40	10:08	11:18		0:15:00	-	0:00:00
+	-	CON	Regional CON	91.12%

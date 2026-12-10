@@ -111,7 +111,9 @@ window.Central = (() => {
   }
   function hub() {
     const list = myHubs();
-    return list.find(h => h.id === ls.get('hub', '')) || list[0] || null;
+    // Sem hub escolhido no aparelho: o hub original do app (CENTRAL_SEED), senão o primeiro da lista.
+    const seed = String((C.CENTRAL_SEED || {}).hub || '').toUpperCase();
+    return list.find(h => h.id === ls.get('hub', '')) || list.find(h => h.id === seed) || list[0] || null;
   }
   // Planilha de dados do hub no ano (padrão: o ano atual). Sem a do ano, a mais recente.
   function dataFile(h = hub(), ano = year()) {

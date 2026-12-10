@@ -83,8 +83,10 @@ window.Reports = (() => {
     const cur = B.recebGet(iso, turno), before = B.recebGet(prev, turno);
     const x = cur && !night(cur) ? cur : night(before) ? before : null;
     if (!x) return null;
+    // Só as horas dentro da janela de recebimento do turno (salvamentos antigos tinham horas depois dela).
+    const res = window.Receb && window.Receb.clip ? window.Receb.clip(x.res, x.date, x.turno) : x.res;
     const saved = x.at ? new Date(x.at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
-    return { ...x, saved };
+    return { ...x, res, saved };
   }
   // Gráfico pequeno do Parcial (SVG, acompanha a escala do report): recebido em cada hora do turno e o acumulado.
   function recebChart(rh, total) {

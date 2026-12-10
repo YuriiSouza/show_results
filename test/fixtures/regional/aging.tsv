@@ -1,0 +1,9 @@
+Dados congelados em:	12/9/2026 15:28:07
+	Painel - Aging inventário - (%) Pacotes Acima de 24 horas   ( Em Teste )
+	CON							Meta:	1.00%		Data:	12/8/2026
+	Base aging >24hrs:		https://docs.google.com/spreadsheets/d/exemplo/edit
+	Aging inventário - % Pacotes Acima de 24 horas
+	#	Code	Hub	08/12/2026	Volume	07/12/2026	Volume	06/12/2026	Volume
+	1	HUB-LDF-04	LM Hub_DF_Luziania	5.02%	307	1.93%	287	1.20%	226
+	2	HUB-LGO-03	LM Hub_GO_Anápolis	3.95%	512	1.26%	227	0.53%	94
+	-	CON	Regional CON	1.27%	4797	1.20%	6758	1.39%	6692
