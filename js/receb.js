@@ -83,20 +83,27 @@ window.Receb = (() => {
   const st = { date: new Date().toLocaleDateString('sv-SE', { timeZone: TZ }), turno: TURNOS.includes(ls.turno) ? ls.turno : 'AM', live: null, busy: false, msg: '', timer: null };
   let ui = null, bound = false;
   const inicio = () => { const J = janela(st.turno); return J ? J.inicio : (ls.inicio && ls.inicio[st.turno]) || INICIO[st.turno]; };
-  const janTxt = J => `${J.inicio} – ${J.fim}${J.fim <= J.inicio ? ' (dia seguinte)' : ''}`;
-  // Dia do turno: o dia em que ele começou. Turno da noite (início a partir das 18:00) consultado de madrugada
-  // ainda é o turno de ontem.
+  const janTxt = J => (J.fim <= J.inicio ? `${J.inicio} da véspera – ${J.fim}` : `${J.inicio} – ${J.fim}`);
+  // Dia do turno na tela = o dia em que ele termina, como no resto do app (janelas, lançamentos, mapa de piso, reports):
+  // o AM do dia 15 vai das 22:00 do dia 14 às 05:30 do dia 15. Turno da noite = início a partir das 18:00.
+  // Na planilha-base o turno continua guardado no dia em que começou (dia anterior), como sempre foi (os reports leem assim).
+  const nightIni = ini => +String(ini || '').split(':')[0] >= 18;
+  const addDay = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+  const sDay = () => (nightIni(inicio()) ? addDay(st.date, -1) : st.date); // dia em que o turno começou (chave na planilha)
+  const showDay = x => (nightIni(x.inicio) ? addDay(x.date, 1) : x.date);    // salvo -> dia do turno
+  // Turno a mostrar agora: o que está rodando ou, fora dele, o último. Depois das 22:00 o AM já é o de amanhã.
   function turnoDay() {
     const today = new Date().toLocaleDateString('sv-SE', { timeZone: TZ });
-    if (+inicio().split(':')[0] < 18 || startTs(today, inicio()) <= nowTs()) return today;
-    return isoOf(startTs(today, inicio()) - 86400);
+    if (!nightIni(inicio())) return today;
+    return startTs(today, inicio()) <= nowTs() ? addDay(today, 1) : today;
   }
-  const saved = () => (baseOn() ? B().recebGet(st.date, st.turno) : null);
+  const saved = () => (baseOn() ? B().recebGet(sDay(), st.turno) : null);
   const metaOf = () => { const s = saved(); const d = (ls.meta || {})[`${st.date}|${st.turno}`]; return d != null ? d : s && s.meta != null && !isNaN(s.meta) ? s.meta : null; };
 
   function render(ctx) {
     ui = ctx;
-    if (!bound) { bound = true; bind(); st.date = turnoDay(); }
+    if (!bound) { bound = true; bind(); }
+    if (!st.pinned) st.date = turnoDay();
     draw();
     if (baseOn()) B().load().then(() => { if (ui.isActive()) draw(); });
     clearInterval(st.timer);
@@ -105,10 +112,10 @@ window.Receb = (() => {
 
   // Resultado mostrado: o da consulta ao vivo (quando é deste dia/turno) ou o último salvo.
   function current() {
-    const meta = metaOf(), from = startTs(st.date, inicio()), to = fimTs(st.date, st.turno);
+    const meta = metaOf(), from = startTs(sDay(), inicio()), to = fimTs(sDay(), st.turno);
     if (st.live && st.live.key === `${st.date}|${st.turno}`) return { ...forecast(st.live.parsed, from, meta, st.live.at, to), at: st.live.at, live: true, meta, from };
     const s = saved();
-    const res = s && clip(s.res, st.date, st.turno);
+    const res = s && clip(s.res, sDay(), st.turno);
     if (res) return { ...res, meta, at: res.fetchedAt, live: false, from, closed: res.fetchedAt >= to, done: meta != null && res.recebido >= meta, falta: meta != null ? Math.max(0, meta - res.recebido) : null };
     return { meta, from, empty: true };
   }
@@ -266,7 +273,7 @@ window.Receb = (() => {
     if (!baseOn()) { el.innerHTML = ui.empty('O dashboard usa os turnos salvos na planilha-base: entre com a conta Google.'); return; }
     const rg = ui.range();
     const per = rg.from === rg.to ? brShort(rg.from) : `${brShort(rg.from)} a ${brShort(rg.to)}`;
-    const inPer = B().recebList().filter(x => x.date >= rg.from && x.date <= rg.to && x.res).map(x => ({ ...x, res: clip(x.res, x.date, x.turno) }));
+    const inPer = B().recebList().filter(x => x.res).map(x => ({ ...x, res: clip(x.res, x.date, x.turno), date: showDay(x) })).filter(x => x.date >= rg.from && x.date <= rg.to);
     const fT = new Set(Array.isArray(ls.dTurnos) ? ls.dTurnos : []);
     const chip = (k, l, on, n) => `<button class="chip ${on ? 'active' : ''}" data-rh-t="${k}">${l}${n != null ? ` <b>${n}</b>` : ''}</button>`;
     const filtros = `<div class="pc-filters pd-filters"><span class="pd-flabel">Turno</span>${chip('all', 'Todos', !fT.size)}${TURNOS.map(t => chip(t, t, fT.has(t), inPer.filter(x => x.turno === t).length)).join('')}
@@ -377,7 +384,7 @@ window.Receb = (() => {
     const res = r.empty ? null : { recebido: r.recebido, ritmo: r.ritmo, base: r.base, eta: r.eta, fetchedAt: r.at, hours: r.hours,
       ops: r.ops.map(o => ({ op: o.op, name: o.name, person: o.person, total: o.total, hours: o.hours, perHour: Math.round(o.perHour) })) };
     try {
-      await B().recebSave(st.date, st.turno, { inicio: inicio(), meta: r.meta, res });
+      await B().recebSave(sDay(), st.turno, { inicio: inicio(), meta: r.meta, res });
       if (ls.meta) { delete ls.meta[`${st.date}|${st.turno}`]; lsSave(); }
       if (!quiet) ui.toast(`Recebimento de ${brShort(st.date)} · ${st.turno} salvo`);
     } catch (e) { ui.toast(String(e.message || e), true); }
@@ -405,9 +412,9 @@ window.Receb = (() => {
       const t = e.target;
       if (t.id === 'rhSort') { ls.sortBy = t.value; lsSave(); drawDash(); return; }
       if (t.id === 'rhMails') { ls.mails = t.checked; lsSave(); drawDash(); return; }
-      if (t.id === 'rhDate' && t.value) { st.date = t.value; draw(); }
-      else if (t.id === 'rhTurno') { st.turno = t.value; ls.turno = t.value; lsSave(); st.date = turnoDay(); draw(); }
-      else if (t.id === 'rhInicio' && t.value) { ls.inicio = { ...(ls.inicio || {}), [st.turno]: t.value }; lsSave(); st.date = turnoDay(); draw(); }
+      if (t.id === 'rhDate' && t.value) { st.date = t.value; st.pinned = st.date !== turnoDay(); draw(); }
+      else if (t.id === 'rhTurno') { st.turno = t.value; ls.turno = t.value; lsSave(); st.pinned = false; st.date = turnoDay(); draw(); }
+      else if (t.id === 'rhInicio' && t.value) { ls.inicio = { ...(ls.inicio || {}), [st.turno]: t.value }; lsSave(); st.pinned = false; st.date = turnoDay(); draw(); }
       else if (t.id === 'rhMeta') {
         // A meta digitada fica guardada no aparelho e vai para a planilha-base na hora.
         const v = t.value === '' ? null : Math.max(0, Math.round(Number(t.value)));
