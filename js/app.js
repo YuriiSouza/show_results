@@ -44,14 +44,15 @@
   };
   const TABS = [
     { id: 'overview', group: 'Operação', label: 'Visão geral', daily: true, render: renderOverview },
+    { id: 'regional', group: 'Operação', label: 'Painéis regionais', daily: true, visible: () => !!(window.Central && window.Central.on() && window.Central.hub()), render: () => window.Regional.renderHub(rgCtx) },
     { id: 'recebimento', group: 'Operação', label: 'Recebimento', daily: true, render: renderRecebimento },
     { id: 'pessoas', group: 'Operação', label: 'HC & PHD', daily: true, render: renderPessoas },
     { id: 'inventario', group: 'Operação', label: 'Inventário', daily: true, render: renderInventario },
     { id: 'reversa', group: 'Operação', label: 'Reversa', daily: true, render: renderReversa },
     { id: 'transporte', group: 'Operação', label: 'Transporte', daily: true, render: renderTransporte },
+    { id: 'consol', group: 'Qualidade', label: 'Consolidado dos hubs', daily: true, visible: () => !!(window.Central && window.Central.on() && window.Central.MULTI.includes(window.Central.role()) && window.Central.myHubs().length), render: () => window.Consol.render(csCtx) },
     { id: 'audit', group: 'Qualidade', label: 'Audit de gestão', daily: true, render: () => window.Audit.render(uiCtx) },
     { id: 'parcel', group: 'Qualidade', label: 'Parcel', daily: true, render: () => window.Parcel.render(pcCtx) },
-    { id: 'regional', group: 'Qualidade', label: 'Painéis regionais', daily: true, visible: () => !!(window.Central && window.Central.on() && window.Central.hub()), render: () => window.Regional.renderHub(rgCtx) },
     { id: 'avarias', group: 'Qualidade', label: 'Avarias', daily: true, render: () => window.Avarias.render(avCtx) },
     { id: 'mapa', group: 'Piso', label: 'Mapa de piso', daily: true, render: () => window.Piso.renderMapa(pisoCtx) },
     { id: 'rechora', group: 'Piso', label: 'Recebimento por hora', daily: true, render: () => window.Receb.render(rhCtx) },
@@ -67,7 +68,6 @@
     { id: 'reunioes', group: 'Ferramentas', label: 'Reuniões', daily: false, render: () => window.Reunioes.render(ruCtx) },
     // Painéis regionais: o analista cola a guia do painel e o app grava o número de cada hub na planilha do hub.
     { id: 'regimport', group: 'Ferramentas', label: 'Colar painéis regionais', daily: false, visible: () => !!(window.Central && window.Central.on() && window.Central.myHubs().length && !window.Central.readOnly()), render: () => window.Regional.renderImport(riCtx) },
-    { id: 'consol', group: 'Ferramentas', label: 'Consolidado dos hubs', daily: true, visible: () => !!(window.Central && window.Central.on() && window.Central.MULTI.includes(window.Central.role()) && window.Central.myHubs().length), render: () => window.Consol.render(csCtx) },
     // Multi-hub: lançamento dos indicadores do dia (antes, nas planilhas mensais); só para quem pode gravar.
     { id: 'lanc', group: 'Ferramentas', label: 'Lançar indicadores', daily: false, visible: () => !!(window.Central && window.Central.on() && window.Central.hub() && !window.Central.readOnly()), render: () => window.Lanc.render(lcCtx) },
     { id: 'admin', group: 'Ferramentas', label: 'Usuários e hubs', daily: false, visible: () => !!(window.Central && window.Central.on() && window.Central.canManage()), render: () => window.Admin.render(adCtx) },
@@ -121,7 +121,9 @@
     if (!document.getElementById('bootMsg')) {
       main.innerHTML = `<div class="boot-load"><div class="boot-spin" aria-hidden="true"></div><p id="bootMsg"></p>
         <div id="bootSlow" hidden><p class="muted">Está demorando mais que o normal (internet lenta ou instável?). O app continua tentando.</p>
-        <p><button class="btn-primary solid" data-access-retry>Tentar de novo</button></p></div></div>`;
+        <p><button class="btn-primary solid" data-boot-retry>Tentar de novo</button></p></div></div>`;
+      // O botão funciona já aqui: os demais cliques só são ligados (bind) depois da espera pela planilha Central.
+      main.querySelector('[data-boot-retry]').addEventListener('click', () => location.reload());
       clearTimeout(bootT);
       bootT = setTimeout(() => { const el = document.getElementById('bootSlow'); if (el) el.hidden = false; }, 20000);
     }
@@ -420,29 +422,19 @@
   const avgPos = arr => { const v = vals(arr).filter(x => x > 0); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
   const avg = arr => { const v = vals(arr); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
   const ratio = (a, b) => (b ? a / b : null);
-  function prevIdx(arr, i) { for (let k = i - 1; k >= 0; k--) if (hasVal(arr[k])) return k; return -1; }
   const refLabel = () => state.model.dates[state.ref] || '';
 
   // ================= Componentes =================
-  // Dia de referência da aba: último dia do período com dado na série principal dela
-  // (ex.: o Inventário usa o último dia com inventário lançado), e atualiza o texto ao lado do filtro.
-  function tabRef(arr) {
-    let k = -1;
-    for (let j = state.to; j >= state.from; j--) if (hasVal(arr[j])) { k = j; break; }
-    const i = k >= 0 ? k : state.ref;
-    if (dataIdx(state.model, state.from, state.to) >= 0)
-      $('refInfo').innerHTML = k >= 0
-        ? `Indicadores do dia <b>${state.model.dates[i]}</b> <span class="muted">· último dia com dados desta tela no período</span>`
-        : '<span class="bad">Esta tela não tem dados lançados no período</span>';
-    return i;
+  // Telas de operação (Visão geral, Recebimento, HC, Inventário, Reversa, Transporte): os cards são do PERÍODO.
+  // Fluxos somam; retratos do dia (HC, inventário) e taxas (DS, SPR) são a média dos dias lançados; proporções são soma ÷ soma.
+  function periodRef() {
+    $('refInfo').innerHTML = dataIdx(state.model, state.from, state.to) < 0
+      ? '<span class="bad">Sem dados lançados no período</span>'
+      : 'Indicadores do <b>período selecionado</b> <span class="muted">· somas e médias dos dias lançados</span>';
   }
-  function delta(cur, arr, i) {
-    const p = prevIdx(arr, i);
-    if (!cur || p < 0 || !arr[p]) return '';
-    const d = (cur - arr[p]) / arr[p];
-    const cls = d > 0.0005 ? 'up' : d < -0.0005 ? 'down' : '';
-    return `<span class="delta ${cls}" title="vs ${state.model.dates[p]}">${f.pct(Math.abs(d))}</span><span class="muted">vs ${state.model.dates[p].slice(0, 5)}</span>`;
-  }
+  const perDays = d => (d ? ` · ${d} ${d === 1 ? 'dia' : 'dias'}` : '');
+  // Soma de num ÷ soma de den, só nos dias do período em que os dois têm valor.
+  const ratioOn = (num, den) => { const on = idx().filter(k => num[k] != null && den[k]); return ratio(on.reduce((s, k) => s + num[k], 0), on.reduce((s, k) => s + den[k], 0)); };
   function status(ok, text) {
     if (ok == null) return '';
     return `<span class="pill ${ok ? 'good' : 'bad'}">${ok ? '✓' : '⚠'} ${text}</span>`;
@@ -552,32 +544,41 @@
 
   // ---------- Visão geral ----------
   function renderOverview() {
-    const m = state.model, i = tabRef(state.model.rec.total), n = idx().length;
+    const m = state.model, n = idx().length;
     const r = m.rec, t = m.hc.total, tr = m.tr;
-    // Cada indicador usa o último dia do período em que ELE tem valor
-    // (ex.: Rotas e DS podem estar lançados só até o dia anterior ao volume).
-    const at = arr => { for (let j = state.to; j >= state.from; j--) if (hasVal(arr[j])) return j; return i; };
-    const dayTag = j => (j !== i ? `<span class="kpi-day" title="Último dia com este indicador lançado">${m.dates[j].slice(0, 5)}</span>` : '');
-    const iR = at(r.total), iX = at(r.packedXpt), iH = at(m.hc.presente), iP = at(m.phd.phd), iT = at(tr.rotas),
-      iD = at(tr.ds), iD0 = at(tr.dsD0), iI = at(m.inv.total), iM = at(m.inv.ma.T1.total), iO = at(m.rev.onHold);
-    const pctAbsDay = ratio(t.abs[iH] || 0, t.presente[iH]);
-    const tdpAged = m.inv.total[iI] ? m.inv.aging.slice(2).reduce((s, a) => s + (a.data[iI] || 0), 0) / m.inv.total[iI] : null;
+    // Todos os cards são do PERÍODO selecionado (não do último dia): fluxos (volume, rotas, on hold) somam;
+    // retratos do dia (HC, inventário, macro aging) e taxas (DS, SPR) são a média dos dias lançados;
+    // proporções (% do projetado, % XPT, % ABS, PHD) são soma ÷ soma, para cada dia pesar pelo seu volume.
+    const per = perDays;
+    periodRef();
+    const recDays = idx().filter(k => r.total[k]);
+    const projOn = recDays.filter(k => r.projetado[k]);   // aderência só nos dias com projetado
+    const aderPer = ratio(projOn.reduce((s, k) => s + r.total[k], 0), projOn.reduce((s, k) => s + r.projetado[k], 0));
+    const xptOn = idx().filter(k => r.total[k] && r.packedXpt[k] != null);
+    const pctXpt = ratio(xptOn.reduce((s, k) => s + r.packedXpt[k], 0), xptOn.reduce((s, k) => s + r.total[k], 0));
+    const pctAbs = ratio(sum(t.abs), sum(t.presente));
+    // AM e PM pela média dos MESMOS dias do HC presente (domingo sem PM conta como 0), para AM + PM = total.
+    const hcOn = idx().filter(k => m.hc.presente[k] > 0);
+    const hcAvg = arr => (hcOn.length ? hcOn.reduce((s, k) => s + (arr[k] || 0), 0) / hcOn.length : null);
+    const ph = phdPeriod();
+    const invOn = idx().filter(k => m.inv.total[k]);
+    const tdpAged = ratio(invOn.reduce((s, k) => s + m.inv.aging.slice(2).reduce((a, g) => a + (g.data[k] || 0), 0), 0), invOn.reduce((s, k) => s + m.inv.total[k], 0));
+    const ma = m.inv.ma.T1;
 
     main.innerHTML = head('Visão geral', periodText()) +
       `<div class="kpis">${[
-        kpi(`Volume recebido${m.dates[iR] ? ` (${m.dates[iR].slice(0, 5)})` : ''}`, f.int(r.total[iR]), [delta(r.total[iR], r.total, iR),
-          r.aderencia[iR] != null ? status(r.aderencia[iR] >= META.aderenciaMin, `${f.pct(r.aderencia[iR])} do projetado`) : '']),
-        kpi('Volume no período', f.int(sum(r.total)), [sub(`Média ${f.int(avgPos(r.total))}/dia`)]),
-        kpi('Packed XPT', f.int(r.packedXpt[iX]), [dayTag(iX), sub(`${f.pct(r.pctXpt[iX])} do volume`)]),
-        kpi('HC presente', f.int(m.hc.presente[iH]), [dayTag(iH), sub(`AM ${f.int(m.hc.am.presente[iH])} · PM ${f.int(m.hc.pm.presente[iH])}`),
-          pctAbsDay != null ? status(pctAbsDay <= META.absMax, `ABS ${f.pct(pctAbsDay)}`) : '']),
-        kpi('PHD', f.int(m.phd.phd[iP]), [dayTag(iP), phdPill(m.phd.phd[iP], m.phd.dw[iP]), sub(`Média diária ${f.int(avgPos(m.phd.phd))}`)]),
-        kpi('Rotas', f.int(tr.rotas[iT]), [dayTag(iT), delta(tr.rotas[iT], tr.rotas, iT), sub(`SPR ${f.dec(tr.spr[iT])}`)]),
-        kpi('DS', f.pct(tr.ds[iD], 2), [dayTag(iD), tr.ds[iD] != null ? status(tr.ds[iD] >= META.dsMin, `meta ${f.pct(META.dsMin, 0)}`) : '']),
-        kpi('DS D0', f.pct(tr.dsD0[iD0], 2), [dayTag(iD0), tr.dsD0[iD0] != null ? status(tr.dsD0[iD0] >= META.dsD0Min, `meta ${f.pct(META.dsD0Min, 0)}`) : '']),
-        kpi('Inventário TDP', f.int(m.inv.total[iI]), [dayTag(iI), sub(`${f.pct(tdpAged)} com 3+ dias`)]),
-        kpi('Macro Aging T1', f.int(m.inv.ma.T1.total[iM]), [dayTag(iM), sub(`Backlog ${f.int(m.inv.ma.T1.backlog[iM])} · Lost ${f.int(m.inv.ma.T1.lost[iM])}`)]),
-        kpi('On Hold', f.int(m.rev.onHold[iO]), [dayTag(iO), delta(m.rev.onHold[iO], m.rev.onHold, iO), sub(`Retorno SOC ${f.int(m.rev.retornoSoc[iO])}`)]),
+        kpi('Volume recebido', f.int(sum(r.total)), [sub(`Média ${f.int(avgPos(r.total))}/dia${per(recDays.length)}`),
+          aderPer != null ? status(aderPer >= META.aderenciaMin, `${f.pct(aderPer)} do projetado`) : '']),
+        kpi('Packed XPT', f.int(sum(r.packedXpt)), [sub(`${f.pct(pctXpt)} do volume`)]),
+        kpi('HC presente (média)', f.int(hcAvg(m.hc.presente)), [sub(`AM ${f.int(hcAvg(m.hc.am.presente))} · PM ${f.int(hcAvg(m.hc.pm.presente))}${per(hcOn.length)}`),
+          pctAbs != null ? status(pctAbs <= META.absMax, `ABS ${f.pct(pctAbs)}`) : '']),
+        kpi('PHD', f.int(ph.phd), [phdPill(ph.phd, ph.dw), sub(`${f.int(ph.vol)} pacotes ÷ ${f.int(ph.ppl)} pessoas`)]),
+        kpi('Rotas', f.int(sum(tr.rotas)), [sub(`Média ${f.int(avgPos(tr.rotas))}/dia · SPR ${f.dec(avgPos(tr.spr))}`)]),
+        kpi('DS (média)', f.pct(avg(tr.ds), 2), [avg(tr.ds) != null ? status(avg(tr.ds) >= META.dsMin, `meta ${f.pct(META.dsMin, 0)}`) : '', sub(per(vals(tr.ds).length).replace(/^ · /, ''))]),
+        kpi('DS D0 (média)', f.pct(avg(tr.dsD0), 2), [avg(tr.dsD0) != null ? status(avg(tr.dsD0) >= META.dsD0Min, `meta ${f.pct(META.dsD0Min, 0)}`) : '', sub(per(vals(tr.dsD0).length).replace(/^ · /, ''))]),
+        kpi('Inventário TDP (média)', f.int(avgPos(m.inv.total)), [sub(`${f.pct(tdpAged)} com 3+ dias${per(invOn.length)}`)]),
+        kpi('Macro Aging T1 (média)', f.int(avgPos(ma.total)), [sub(`Backlog ${f.int(avgPos(ma.backlog))} · Lost ${f.int(avgPos(ma.lost))}`)]),
+        kpi('On Hold', f.int(sum(m.rev.onHold)), [sub(`Retorno SOC ${f.int(sum(m.rev.retornoSoc))}`)]),
       ].join('')}</div>
       ${window.RegionalViews && window.Central && window.Central.on() ? window.RegionalViews.overview({ kpi, range: () => uiCtx.range() }) : ''}
       <div class="grid">
@@ -604,6 +605,13 @@
     ] });
     renderAgingChart('ovInv');
   }
+  // PHD do período: pacotes do período ÷ (pessoas + diaristas) do período, só nos dias com volume e pessoas
+  // (a mesma conta do PHD por semana e das Reuniões). dw = diaristas no período (para o selo da meta).
+  function phdPeriod() {
+    const m = state.model, o = { vol: 0, ppl: 0, dw: 0 };
+    idx().forEach(k => { const den = m.phd.people[k] + m.phd.dw[k]; if (m.rec.total[k] && den) { o.vol += m.rec.total[k]; o.ppl += den; o.dw += m.phd.dw[k]; } });
+    return { ...o, phd: o.ppl ? Math.round(o.vol / o.ppl) : null };
+  }
   function dsMin() {
     const v = [...vals(state.model.tr.ds), ...vals(state.model.tr.dsD0)];
     const lo = Math.min(...v, META.dsD0Min);
@@ -620,7 +628,7 @@
       ['ABS', f.int(sum(t.abs)), f.int(t.abs[i])],
       ['% DW', f.pct(ratio(sum(t.diaristas), sum(t.presente))), f.pct(ratio(t.diaristas[i] || 0, t.presente[i]))],
       ['DW', f.int(sum(t.diaristas)), f.int(t.diaristas[i])],
-      ['PHD (média)', f.int(avgPos(m.phd.phd)), f.int(m.phd.phd[i])],
+      ['PHD', f.int(phdPeriod().phd), f.int(m.phd.phd[i])],
       ['ON Hold', f.int(sum(m.rev.onHold)), f.int(m.rev.onHold[i])],
       ['Avaria HUB', f.int(sum(m.rev.avariaHub)), f.int(m.rev.avariaHub[i])],
       ['Avaria SOC', f.int(sum(m.rev.avariaSoc)), f.int(m.rev.avariaSoc[i])],
@@ -644,17 +652,17 @@
 
   // ---------- Recebimento ----------
   function renderRecebimento() {
-    const m = state.model, r = m.rec, i = tabRef(m.rec.total), n = idx().length;
+    const m = state.model, r = m.rec, n = idx().length;
+    periodRef();
     const projDays = idx().filter(k => r.projetado[k]);
     const adPer = ratio(projDays.reduce((s, k) => s + (r.total[k] || 0), 0), projDays.reduce((s, k) => s + r.projetado[k], 0));
     main.innerHTML = head('Recebimento', periodText()) +
       `<div class="kpis">${[
-        kpi(`Recebido em ${refLabel().slice(0, 5)}`, f.int(r.total[i]), [delta(r.total[i], r.total, i)]),
-        kpi('AM / PM', `${f.compact(r.am[i])} / ${f.compact(r.pm[i])}`, [sub(`AM ${f.pct(ratio(r.am[i] || 0, r.total[i]))} do dia`)]),
-        kpi('Total no período', f.int(sum(r.total)), [sub(`Média ${f.int(avgPos(r.total))}/dia`)]),
+        kpi('Recebido no período', f.int(sum(r.total)), [sub(`Média ${f.int(avgPos(r.total))}/dia${perDays(vals(r.total).filter(v => v > 0).length)}`)]),
+        kpi('AM / PM', `${f.compact(sum(r.am))} / ${f.compact(sum(r.pm))}`, [sub(`AM ${f.pct(ratio(sum(r.am), sum(r.am) + sum(r.pm)))} do período`)]),
         kpi('Aderência à projeção', f.pct(adPer), [adPer != null ? status(adPer >= META.aderenciaMin, `meta ${f.pct(META.aderenciaMin, 0)}`) : '', sub(`${projDays.length} dias com projeção`)]),
         kpi('Packed XPT no período', f.int(sum(r.packedXpt)), [sub(`${f.pct(ratio(sum(r.packedXpt), sum(r.total)))} do volume`)]),
-        kpi('XPT carregado', f.int(r.xptCarregado[i]), [sub(`em ${refLabel().slice(0, 5)}`)]),
+        kpi('XPT carregado no período', f.int(sum(r.xptCarregado)), [sub(`Média ${f.dec(avgPos(r.xptCarregado), 1)}/dia`)]),
       ].join('')}</div>
       <div class="grid">
         ${card('rcStack', 'Recebimento AM + PM', 'Volume por turno; número acima da barra = total do dia', { w: 12, h: 'tall' })}
@@ -702,27 +710,26 @@
 
   // ---------- HC & PHD ----------
   function renderPessoas() {
-    const m = state.model, t = m.hc.total, i = tabRef(m.hc.presente), n = idx().length;
+    const m = state.model, t = m.hc.total, n = idx().length;
+    periodRef();
     const plan = m.hc.planDia, pres = m.hc.presente;
-    const adDay = ratio(pres[i] || 0, plan[i]), adPer = ratio(sum(pres), sum(plan));
+    const adPer = ratioOn(pres, plan);
     const absPer = ratio(sum(t.abs), sum(t.presente));
     const dwPer = ratio(sum(t.diaristas), sum(t.presente));
+    // Médias por dia nos dias com HC presente (AM e PM nos MESMOS dias: domingo sem PM conta 0, para AM + PM = total).
+    const hcOn = idx().filter(k => pres[k] > 0);
+    const hcAvg = arr => (hcOn.length ? hcOn.reduce((s, k) => s + (arr[k] || 0), 0) / hcOn.length : null);
+    const ph = phdPeriod();
     main.innerHTML = head('HC & Produtividade', periodText()) +
       `<div class="kpis">${[
-        kpi('HC planejado do dia', f.int(plan[i]), [sub(`${H.dayLabel(m.dates[i]).reverse().join(' ')}/${m.dates[i].slice(6)}`)]),
-        kpi('HC presente', f.int(pres[i]), [sub(`AM ${f.int(m.hc.am.presente[i])} · PM ${f.int(m.hc.pm.presente[i])}`),
-          adDay != null ? sub(`${f.pct(adDay, 0)} do planejado`) : '', delta(pres[i], pres, i)]),
+        kpi('HC presente (média)', f.int(hcAvg(pres)), [sub(`AM ${f.int(hcAvg(m.hc.am.presente))} · PM ${f.int(hcAvg(m.hc.pm.presente))}${perDays(hcOn.length)}`),
+          adPer != null ? sub(`${f.pct(adPer, 0)} do planejado`) : '']),
         kpi('HC planejado no período', f.int(sum(plan)), [sub(`soma dos ${n} dia(s) do período`)]),
         kpi('HC presente no período', f.int(sum(pres)), [adPer != null ? sub(`${f.pct(adPer, 0)} do planejado`) : '']),
         kpi('% ABS no período', f.pct(absPer), [absPer != null ? status(absPer <= META.absMax, `meta ≤ ${f.pct(META.absMax, 0)}`) : '', sub(`${f.int(sum(t.abs))} ausências`)]),
         kpi('% DW no período', f.pct(dwPer), [sub(`${f.int(sum(t.diaristas))} diárias`)]),
-        (() => {
-          // PHD: último dia do período com volume e pessoas lançados (pode ser anterior ao dia do HC).
-          let k = i; for (let j = state.to; j >= state.from; j--) if (m.phd.phd[j] != null) { k = j; break; }
-          return kpi('PHD', f.int(m.phd.phd[k]), [k !== i ? `<span class="kpi-day">${m.dates[k].slice(0, 5)}</span>` : '', phdPill(m.phd.phd[k], m.phd.dw[k]),
-            sub(`${f.int(m.rec.total[k])} pacotes ÷ ${f.int(m.phd.people[k] + m.phd.dw[k])} pessoas`)]);
-        })(),
-        kpi('Quadro (HC)', f.int(t.hc[i]), [sub(`Desligados ${f.int(t.desligado[i])} · Afast. ${f.int(t.afastamento[i])}`)]),
+        kpi('PHD do período', f.int(ph.phd), [phdPill(ph.phd, ph.dw), sub(`${f.int(ph.vol)} pacotes ÷ ${f.int(ph.ppl)} pessoas`)]),
+        kpi('Quadro (HC, média)', f.int(avgPos(t.hc)), [sub(`Desligados ${f.int(avgPos(t.desligado) || 0)} · Afast. ${f.int(avgPos(t.afastamento) || 0)} (média)`)]),
       ].join('')}</div>
       <div class="grid">
         ${card('hcTurno', 'HC presente por turno', 'AM × PM')}
@@ -784,17 +791,23 @@
 
   // ---------- Inventário ----------
   function renderInventario() {
-    const m = state.model, i = tabRef(m.inv.total), inv = m.inv, ma = inv.ma[state.maMode];
-    const aged3 = inv.aging.slice(2).reduce((s, a) => s + (a.data[i] || 0), 0);
+    const m = state.model, inv = m.inv, ma = inv.ma[state.maMode];
+    periodRef();
+    // Inventário é um retrato de cada dia: os cards mostram a média do período; % = soma ÷ soma nos dias lançados.
+    const invOn = idx().filter(k => inv.total[k]);
+    const avgOn = arr => (invOn.length ? invOn.reduce((s, k) => s + (arr[k] || 0), 0) / invOn.length : null);
+    const totInv = invOn.reduce((s, k) => s + inv.total[k], 0);
+    const agedSum = g => invOn.reduce((s, k) => s + g.reduce((a, x) => a + (x.data[k] || 0), 0), 0);
+    const aged3 = agedSum(inv.aging.slice(2)), aged3Avg = invOn.length ? aged3 / invOn.length : null;
     const toggle = ['T1', 'T3'].map(k => `<button class="tool ${state.maMode === k ? 'active' : ''}" data-ma="${k}">${k}</button>`).join('');
     main.innerHTML = head('Inventário', periodText()) +
       `<div class="kpis">${[
-        kpi('Inventário TDP', f.int(inv.total[i]), [delta(inv.total[i], inv.total, i)]),
-        kpi('0 dias', f.int(inv.aging[0].data[i]), [sub(`${f.pct(ratio(inv.aging[0].data[i] || 0, inv.total[i]))} do total`)]),
-        kpi('1 - 2 dias', f.int(inv.aging[1].data[i]), [sub(`${f.pct(ratio(inv.aging[1].data[i] || 0, inv.total[i]))} do total`)]),
-        kpi('3+ dias', f.int(aged3), [inv.total[i] ? status(aged3 === 0, aged3 === 0 ? 'sem aging' : `${f.pct(ratio(aged3, inv.total[i]))} do total`) : '']),
-        kpi(`Macro Aging ${state.maMode}`, f.int(ma.total[i]), [sub(`Backlog ${f.int(ma.backlog[i])} · Em rota ${f.int(ma.emRota[i])}`)]),
-        kpi(`Lost confirmado ${state.maMode}`, f.int(ma.lost[i]), [sub(`Período: ${f.int(sum(ma.lost))}`)]),
+        kpi('Inventário TDP (média)', f.int(avgOn(inv.total)), [sub(`média por dia${perDays(invOn.length)}`)]),
+        kpi('0 dias (média)', f.int(avgOn(inv.aging[0].data)), [sub(`${f.pct(ratio(agedSum([inv.aging[0]]), totInv))} do total`)]),
+        kpi('1 - 2 dias (média)', f.int(avgOn(inv.aging[1].data)), [sub(`${f.pct(ratio(agedSum([inv.aging[1]]), totInv))} do total`)]),
+        kpi('3+ dias (média)', f.int(aged3Avg), [totInv ? status(aged3 === 0, aged3 === 0 ? 'sem aging' : `${f.pct(ratio(aged3, totInv))} do total`) : '']),
+        kpi(`Macro Aging ${state.maMode} (média)`, f.int(avgPos(ma.total)), [sub(`Backlog ${f.int(avgPos(ma.backlog) || 0)} · Em rota ${f.int(avgPos(ma.emRota) || 0)}`)]),
+        kpi(`Lost confirmado ${state.maMode}`, f.int(sum(ma.lost)), [sub('soma do período')]),
       ].join('')}</div>
       <div class="grid">
         ${card('invAging', 'TDP inventário por aging', 'Pacotes no HUB por tempo parado · mais escuro = mais antigo', { w: 12, h: 'tall' })}
@@ -818,14 +831,16 @@
 
   // ---------- Reversa ----------
   function renderReversa() {
-    const m = state.model, rv = m.rev, i = tabRef(m.rev.onHold), n = idx().length;
+    const m = state.model, rv = m.rev, n = idx().length;
+    periodRef();
+    const avDays = arr => { const d = vals(arr).filter(v => v > 0).length; return d ? `em ${d} ${d === 1 ? 'dia' : 'dias'}` : 'nenhuma no período'; };
     main.innerHTML = head('Reversa', periodText()) +
       `<div class="kpis">${[
-        kpi('On Hold', f.int(rv.onHold[i]), [delta(rv.onHold[i], rv.onHold, i), sub(`Período ${f.int(sum(rv.onHold))}`)]),
+        kpi('On Hold (período)', f.int(sum(rv.onHold)), [sub(`Média ${f.int(avgPos(rv.onHold))}/dia`)]),
         kpi('Retorno SOC (período)', f.int(sum(rv.retornoSoc)), [sub(`${vals(rv.retornoSoc).filter(v => v > 0).length} envios`)]),
-        kpi('Avaria HUB (período)', f.int(sum(rv.avariaHub)), [sub(`${f.int(rv.avariaHub[i])} em ${refLabel().slice(0, 5)}`)]),
-        kpi('Avaria SOC (período)', f.int(sum(rv.avariaSoc)), [sub(`${f.int(rv.avariaSoc[i])} em ${refLabel().slice(0, 5)}`)]),
-        kpi('Avaria XPT (período)', f.int(sum(rv.avariaXpt)), [sub(`${f.int(rv.avariaXpt[i])} em ${refLabel().slice(0, 5)} · categoria à parte`)]),
+        kpi('Avaria HUB (período)', f.int(sum(rv.avariaHub)), [sub(`${avDays(rv.avariaHub)}`)]),
+        kpi('Avaria SOC (período)', f.int(sum(rv.avariaSoc)), [sub(`${avDays(rv.avariaSoc)}`)]),
+        kpi('Avaria XPT (período)', f.int(sum(rv.avariaXpt)), [sub(`${avDays(rv.avariaXpt)} · categoria à parte`)]),
         kpi('Avarias por 10 mil recebidos', f.dec(ratio(sum(rv.avariaHub) + sum(rv.avariaSoc), sum(m.rec.total)) * 10000, 1), [sub('HUB + SOC ÷ volume (sem XPT)')]),
       ].join('')}</div>
       <div class="grid">
@@ -843,16 +858,16 @@
 
   // ---------- Transporte ----------
   function renderTransporte() {
-    const m = state.model, tr = m.tr, i = tabRef(m.tr.rotas), n = idx().length;
+    const m = state.model, tr = m.tr, n = idx().length;
+    periodRef();
     const mr = avgPos(tr.rotas);
     main.innerHTML = head('Transporte', periodText()) +
       `<div class="kpis">${[
-        kpi('Rotas', f.int(tr.rotas[i]), [delta(tr.rotas[i], tr.rotas, i)]),
-        kpi('Rotas no período', f.int(sum(tr.rotas)), [sub(`Média ${f.int(mr)}/dia`)]),
-        kpi('SPR', f.dec(tr.spr[i]), [sub(`Média ${f.dec(avgPos(tr.spr))}`)]),
-        kpi('DS', f.pct(tr.ds[i], 2), [tr.ds[i] != null ? status(tr.ds[i] >= META.dsMin, `meta ${f.pct(META.dsMin, 0)}`) : '', sub(`Média ${f.pct(avg(tr.ds), 2)}`)]),
-        kpi('DS D0', f.pct(tr.dsD0[i], 2), [tr.dsD0[i] != null ? status(tr.dsD0[i] >= META.dsD0Min, `meta ${f.pct(META.dsD0Min, 0)}`) : '', sub(`Média ${f.pct(avg(tr.dsD0), 2)}`)]),
-        kpi('ATs no piso (período)', f.int(sum(tr.ats)), [sub(`${f.int(tr.ats[i])} em ${refLabel().slice(0, 5)}`)]),
+        kpi('Rotas no período', f.int(sum(tr.rotas)), [sub(`Média ${f.int(mr)}/dia${perDays(vals(tr.rotas).filter(v => v > 0).length)}`)]),
+        kpi('SPR (média)', f.dec(avgPos(tr.spr)), [sub('pacotes por rota')]),
+        kpi('DS (média)', f.pct(avg(tr.ds), 2), [avg(tr.ds) != null ? status(avg(tr.ds) >= META.dsMin, `meta ${f.pct(META.dsMin, 0)}`) : '', sub(perDays(vals(tr.ds).length).replace(/^ · /, ''))]),
+        kpi('DS D0 (média)', f.pct(avg(tr.dsD0), 2), [avg(tr.dsD0) != null ? status(avg(tr.dsD0) >= META.dsD0Min, `meta ${f.pct(META.dsD0Min, 0)}`) : '', sub(perDays(vals(tr.dsD0).length).replace(/^ · /, ''))]),
+        kpi('ATs no piso (período)', f.int(sum(tr.ats)), [avgPos(tr.ats) != null ? sub(`Média ${f.int(avgPos(tr.ats))}/dia`) : '']),
       ].join('')}</div>
       <div class="grid">
         ${card('trRotas', 'Rotas por dia', 'Tracejado = média do período', { w: 8 })}
@@ -1303,6 +1318,13 @@
       const perRow = Math.ceil(n / Math.ceil(n / fit));
       const tpl = `repeat(${perRow}, minmax(0, 1fr))`;
       if (el.style.gridTemplateColumns !== tpl) el.style.gridTemplateColumns = tpl;
+    });
+    // Valor maior que o card (ex.: "285,5k / 160,6k"): diminui a fonte até caber (mínimo 14 px) em vez de cortar.
+    document.querySelectorAll('.kpi-value').forEach(v => {
+      v.style.fontSize = '';
+      if (v.scrollWidth <= v.clientWidth + 1) return;
+      const fs = parseFloat(getComputedStyle(v).fontSize);
+      v.style.fontSize = `${Math.max(14, Math.floor(fs * v.clientWidth / v.scrollWidth))}px`;
     });
   }
   // No máximo uma vez por quadro, sem reiniciar a espera (as animações dos gráficos não atrasam o ajuste).
