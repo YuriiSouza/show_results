@@ -16,6 +16,9 @@ const LOG_DIR = () => path.join(DATA_DIR(), 'logs');
 const SLOW_MS = { 'sheets:fetch': 8000, 'base:read': 6000, 'base:readAll': 15000, 'base:append': 6000, 'base:ensure': 6000, 'central:read': 5000,
   'central:ensure': 6000, 'central:append': 5000, 'parcel:track': 8000, 'parcel:at': 8000, 'spx:wfm': 10000 };
 const NO_TIMING = new Set(['win:fullscreen', 'auth:sign-in', 'updater:download', 'updater:check', 'log:write', 'log:take', 'log:open']);
+// Tempo máximo de espera da tela por uma resposta do processo principal (as chamadas ao Google já têm limite de 45 s por
+// tentativa, com novas tentativas; isto é a última garantia). Leituras grandes têm mais tempo.
+const IPC_MAX_MS = { default: 3 * 60000, 'base:readAll': 6 * 60000, 'base:read': 5 * 60000, 'sheets:fetch': 5 * 60000 };
 const logQueue = [];   // erros e alertas ainda não enviados à planilha
 function logWrite(entry) {
   const e = { t: new Date().toISOString(), src: 'app', ...entry };
@@ -37,8 +40,13 @@ function logPrune() {
   ipcMain.handle = (ch, fn) => handle(ch, async (...args) => {
     if (NO_TIMING.has(ch)) return fn(...args);
     const t0 = Date.now();
+    // Nenhuma chamada pode deixar a tela esperando para sempre (ex.: conexão que caiu sem erro depois de o Mac dormir):
+    // aos 30 s fica registrado no log qual chamada está presa; no limite (IPC_MAX_MS) ela é encerrada com erro.
+    let cap;
+    const stuck = setTimeout(() => logWrite({ level: 'warn', tipo: 'travado', msg: `${ch} sem resposta há 30 s`, canal: ch }), 30000);
+    const limit = new Promise((_, rej) => { cap = setTimeout(() => rej(new Error('O app não recebeu resposta a tempo (internet instável?). Tente de novo.')), IPC_MAX_MS[ch] || IPC_MAX_MS.default); });
     try {
-      const r = await fn(...args);
+      const r = await Promise.race([fn(...args), limit]);
       const ms = Date.now() - t0;
       if (ms > (SLOW_MS[ch] || 10000)) logWrite({ level: 'warn', tipo: 'lento', msg: `${ch} demorou ${(ms / 1000).toFixed(1)} s`, ms, canal: ch });
       if (r && r.ok === false && r.error && !r.noSession) logWrite({ level: 'warn', tipo: 'falha', msg: `${ch}: ${String(r.error).slice(0, 300)}`, ms, canal: ch });
@@ -46,7 +54,7 @@ function logPrune() {
     } catch (err) {
       logWrite({ level: 'error', tipo: 'falha', msg: `${ch}: ${String((err && err.message) || err).slice(0, 300)}`, ms: Date.now() - t0, canal: ch });
       throw err;
-    }
+    } finally { clearTimeout(stuck); clearTimeout(cap); }
   });
 }
 const CONFIG_FILE = () => path.join(DATA_DIR(), 'config.json');
@@ -91,8 +99,10 @@ async function httpFetch(url, opts, timeoutMs = NET_TIMEOUT_MS) {
     let res;
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      res = await fetch(url, { ...opts, signal: ctrl.signal });
-      const text = await res.text();   // lê o corpo ainda dentro do limite de tempo
+      // Corrida com o limite, além do abort: se a conexão cair sem erro, a espera não fica pendurada para sempre.
+      const limit = new Promise((_, rej) => ctrl.signal.addEventListener('abort', () => rej(new Error('timeout')), { once: true }));
+      res = await Promise.race([fetch(url, { ...opts, signal: ctrl.signal }), limit]);
+      const text = await Promise.race([res.text(), limit]);   // lê o corpo ainda dentro do limite de tempo
       clearTimeout(timer);
       if (![429, 500, 502, 503].includes(res.status) || k >= 3) return new Response([101, 204, 205, 304].includes(res.status) ? null : text, { status: res.status, headers: res.headers });
     } catch (e) {
@@ -419,8 +429,11 @@ function createWindow() {
     else if (p.selectionText) items.push({ role: 'copy', label: 'Copiar' });
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
-  // A janela nunca sai da tela do app (ex.: soltar um arquivo fora da área de importação).
+  // A janela nunca sai da tela do app (ex.: soltar um arquivo fora da área de importação). Recarregar a própria tela
+  // (location.reload, usado no "Tentar de novo" e quando o acesso muda na planilha Central) continua permitido: barrar isso
+  // deixava a abertura parada em "Conferindo o seu acesso" até fechar e abrir o app.
   win.webContents.on('will-navigate', (e, url) => {
+    if (url.split('#')[0] === win.webContents.getURL().split('#')[0]) return;
     e.preventDefault();
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
   });

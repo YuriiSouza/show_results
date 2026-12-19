@@ -177,6 +177,15 @@ window.RegionalViews = (() => {
       m != null ? `<span class="pill ${tn}">${tn === 'good' ? '✓' : '⚠'} meta ${esc(fmtp(p, m))}</span>` : tn ? pill(tn) : '',
       `<span>${brs(d)}${vals.length > 1 ? ` · média ${esc(fmtp(p, mean(vals)))}` : ''}</span>`, delta(p, v, pv, pd)]);
   }
+  // Card do PERÍODO (Visão geral): média dos dias com valor no período, comparada com a média da meta nesses dias.
+  function tilePeriod(ctx, S, p, { label } = {}) {
+    const x = S.hubs[0], on = S.ds.filter(d => S.v(x, d, p) != null);
+    if (!on.length) return ctx.kpi(esc(label || lab(p)), '—', ['<span>sem dado no período</span>']);
+    const v = mean(on.map(d => S.v(x, d, p))), m = mean(on.map(d => S.meta(x, d, p))), tn = tone(p, v, m);
+    return ctx.kpi(esc(label || lab(p)), esc(fmtp(p, v)), [
+      m != null ? `<span class="pill ${tn}">${tn === 'good' ? '✓' : '⚠'} meta ${esc(fmtp(p, m))}</span>` : tn ? pill(tn) : '',
+      `<span>média de ${on.length} ${on.length === 1 ? 'dia' : 'dias'} do período</span>`]);
+  }
   // Ranking dos hubs num indicador (dia de referência), com a meta de cada hub.
   function rankAll(S, p, extra) {
     const d = S.refDay(p);
@@ -440,13 +449,14 @@ window.RegionalViews = (() => {
     const get = (d, p) => { const x = B.indicadorGet(d, p); return x ? x.v : null; };
     const S = source([{ h: hub, get }], rg);
     const ps = MAIN.filter(p => S.lastOf(S.hubs[0], p));
-    const wk = days(isoAdd(rg.to, -84), rg.to).reverse().find(d => get(d, 'hse.spi') != null);
-    if (!ps.length && !wk) return '';
-    const spi = wk ? get(wk, 'hse.spi') : null, tn = tone('hse.spi', spi);
+    // Como o resto da Visão geral: valores do PERÍODO do filtro (média dos dias colados), não do último dia.
+    const spis = S.ds.map(d => get(d, 'hse.spi')).filter(v => v != null);
+    if (!ps.length && !spis.length) return '';
+    const spi = mean(spis), tn = tone('hse.spi', spi);
     return `<div class="section-sub pc-sec rv-sec rv-ov">Painéis regionais <span class="muted small">· números da planilha regional colados pelos analistas</span>
         <button class="tool" data-rv-goto="regional">Ver detalhes</button></div>
-      <div class="kpis rg-kpis">${ps.map(p => tileHub(ctx, S, p)).join('')}
-        ${wk ? ctx.kpi('SPI (HSE)', esc(fmtp('hse.spi', spi)), [`<span class="pill ${tn}">${tn === 'good' ? '✓ ≥ 90%' : tn === 'warn' ? '● 60–90%' : '⚠ < 60%'}</span>`, `<span>semana de ${weekTxt(wk)}</span>`]) : ''}</div>`;
+      <div class="kpis rg-kpis">${ps.map(p => tilePeriod(ctx, S, p)).join('')}
+        ${spis.length ? ctx.kpi('SPI (HSE)', esc(fmtp('hse.spi', spi)), [`<span class="pill ${tn}">${tn === 'good' ? '✓ ≥ 90%' : tn === 'warn' ? '● 60–90%' : '⚠ < 60%'}</span>`, `<span>média de ${spis.length} semana(s) do período</span>`]) : ''}</div>`;
   }
   // "Ver detalhes" leva para a tela Painéis regionais.
   document.addEventListener('click', e => {

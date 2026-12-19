@@ -56,6 +56,12 @@ window.Reports = (() => {
     return new Date(yy, mm - 1, dd).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase());
   };
   const num = v => window.Parser.num(v);
+  // PHD = pacotes ÷ pessoas (presentes + diaristas). Sem pacotes ou sem ninguém presente, fica sem valor.
+  // Diarista em branco conta como 0; HC em branco também (o turno pode não ter tido pessoas do quadro).
+  const phdOf = (pac, people, how) => {
+    const p = num(pac), den = people.reduce((s, x) => s + (num(x) || 0), 0);
+    return p && den ? src(Math.round(p / den), 'calc', how) : null;
+  };
   // Duração "mm:ss" ou "h:mm:ss" (tempo médio por AT) -> minutos.
   const durMin = t => { const p = String(t || '').trim().split(':').map(Number); if (p.some(isNaN) || p.length < 2) return null; return p.length === 3 ? p[0] * 60 + p[1] + p[2] / 60 : p[0] + p[1] / 60; };
   const dmyIso = iso => iso.split('-').reverse().join('/');
@@ -221,7 +227,8 @@ window.Reports = (() => {
             F('rec', `Recebimento ${S2}`, g(m.rec[s], `${G(S.recebimento)} · Recebimento ${S2}`)),
             // Packed XPT D+1 só existe no T1; o T3 não tem.
             ...(t === 'T1' ? [F('packed', 'Packed XPT D+1', g(m.rec.packedXpt, `${G(S.recebimento)} · Packed XPT`))] : []),
-            F('phd', 'PHD do turno', i >= 0 && m.phd.phd[i] != null ? src(m.phd.phd[i], 'calc', 'PHD do dia: pacotes recebidos ÷ (pessoas + diaristas). Edite se o turno for diferente') : null),
+            // PHD do turno: recebido do turno ÷ (HC presente do turno + diaristas do turno), com os valores do próprio report.
+            F('phd', 'PHD do turno', null, { calc: v => phdOf(v.rec, [v.hc, v.dw], `Recebimento ${S2} ÷ (HC ${S2} + Diaristas ${S2})`) }),
           ]),
           sec('xpt', '🚚', 'Carregamento XPT', [
             // Planejados: sempre 4 carregamentos de XPT por turno (dá para editar no dia que for diferente).
@@ -287,7 +294,8 @@ window.Reports = (() => {
           F('rec_am', 'Recebimento AM', g(m.rec.am, `${G(S.recebimento)} · Recebimento AM`)),
           F('rec_pm', 'Recebimento PM', g(m.rec.pm, `${G(S.recebimento)} · Recebimento PM`)),
           F('rec_total', 'Total recebido', g(m.rec.total, `${G(S.recebimento)} · Total`)),
-          F('phd', 'PHD', i >= 0 && m.phd.phd[i] != null ? src(m.phd.phd[i], 'calc', 'Pacotes recebidos ÷ (pessoas + diaristas)') : null),
+          // PHD geral do dia: total recebido ÷ (HC AM + HC PM + diaristas AM + PM), com os valores do próprio report.
+          F('phd', 'PHD geral', null, { calc: v => phdOf(v.rec_total, [v.hc_am, v.hc_pm, v.dw_am, v.dw_pm], 'Total recebido ÷ (HC AM + HC PM + Diaristas AM + PM)') }),
         ]),
         sec('hc', '👥', 'HC', [
           F('hc_am', 'HC AM', g(m.hc.am.presente, `${G(S.hc)} · HC AM · TOTAL`)),

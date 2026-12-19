@@ -52,9 +52,12 @@ async function post(url, params) {
   let res;
   try {
     // Limite de 30 s: rede lenta não deixa o login (nem a renovação do acesso) esperando para sempre.
-    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString(), signal: AbortSignal.timeout(30000) });
+    // Corrida com o limite, além do signal: se a conexão cair sem erro, o login não fica esperando para sempre.
+    const signal = AbortSignal.timeout(30000);
+    const limit = new Promise((_, rej) => signal.addEventListener('abort', () => { const e = new Error('timeout'); e.name = 'TimeoutError'; rej(e); }, { once: true }));
+    res = await Promise.race([fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString(), signal }), limit]);
   } catch (e) { throw new Error(e && e.name === 'TimeoutError' ? 'O Google demorou demais para responder (internet lenta). Tente de novo.' : 'Sem conexão com o Google. Verifique a internet do computador.'); }
-  const body = await res.json().catch(() => ({}));
+  const body = await Promise.race([res.json(), new Promise(r => setTimeout(r, 30000, null))]).catch(() => null) || {};
   return { ok: res.ok, status: res.status, body };
 }
 

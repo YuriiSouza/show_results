@@ -585,7 +585,6 @@ body.audit-mode .range-ref { display: none; }
 .no-data { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; justify-content: space-between; margin-bottom: 14px;
   padding: 12px 16px; border-radius: 12px; background: var(--warn-bg); color: var(--warn); font-size: 14px; }
 .no-data .btn-primary { padding: 7px 14px; font-size: 13px; }
-.kpi-day { font-size: 11px; font-weight: 700; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px; }
 
 /* HSE: nome encolhe com "…" e o status fica sempre inteiro dentro do card */
 .checklist li { min-width: 0; }
@@ -1093,6 +1092,10 @@ body.tv #btnTour { display: none; }
 .adm-grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .adm-form textarea { font: inherit; font-size: 12px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; resize: vertical; }
 .cs-table td, .cs-table th { white-space: nowrap; }
+.cs-sort { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+.cs-sort:hover, .cs-sort.on { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.cs-score tr.cs-net td { border-top: 2px solid var(--border); font-weight: 700; }
+.cs-heat td, .cs-heat th { padding: 6px 8px; font-size: 12px; }
 
 /* ---------- Lançar indicadores ---------- */
 .lc { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
