@@ -10,7 +10,7 @@ window.Avarias = (() => {
   const esc = H.esc;
   const PC = window.ParcelCore;
   const U = window.Util;
-  const { TZ, todayIso, brDate, brShort, shortName, countBy } = U;
+  const { TZ, todayIso, brDate, brShort } = U;
   const ORIGENS = ['Hub', 'XPT', 'SOC'];
   const TIPOS = ['Líquida', 'Cortante', 'Outra'];
   const SETORES = ['Recebimento', 'Triagem', 'Staging', 'Expedição', 'Doca', 'Carregamento', 'Qualidade', 'Outro'];
@@ -296,51 +296,11 @@ window.Avarias = (() => {
   }
 
   // ---------- Dashboard ----------
+  // Fica em js/avarias-dash.js; os filtros são guardados em hub.avarias (dash).
   function drawDash() {
-    const fl = ls.df || {};
-    const all = inRange();
-    const people = [...new Set(all.map(a => a.resp).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-    const L = all.filter(a => (!fl.origem || a.origem === fl.origem) && (!fl.tipo || a.tipo === fl.tipo) && (!fl.setor || a.setor === fl.setor) && (!fl.resp || a.resp === fl.resp));
-    const rg = ui.range();
-    const per = rg.from === rg.to ? brShort(rg.from) : `${brShort(rg.from)} a ${brShort(rg.to)}`;
-    const filters = `<div class="pc-filters av-filters">
-        <select data-av-df="origem">${opts(ORIGENS, fl.origem, 'Origem: todas')}</select>
-        <select data-av-df="tipo">${opts(TIPOS, fl.tipo, 'Tipo: todos')}</select>
-        <select data-av-df="setor">${opts(SETORES, fl.setor, 'Setor: todos')}</select>
-        <select data-av-df="resp">${opts(people, fl.resp, 'Colaborador: todos')}</select>
-      </div>`;
-    const head = ui.head('Avarias', `Dashboard · ${per} (filtro do topo)`) + subTabs() + noBase() + filters;
-    if (!L.length) { ui.main.innerHTML = head + ui.empty(baseOn() ? `Nenhuma avaria em ${per} com esses filtros.` : 'Entre com a conta Google para ver o dashboard.'); return; }
-    const n = (k, v) => L.filter(a => a[k] === v).length;
-    const abertas = L.filter(a => a.trat !== 'Concluído').length, concl = L.length - abertas;
-    const days = [...new Set(L.map(a => a.date))].sort();
-    const months = [...new Set(L.map(a => a.date.slice(0, 7)))].sort();
-    const bySetor = countBy(L, a => a.setor), byResp = countBy(L, a => a.resp).slice(0, 15), byOrig = countBy(L, a => a.origem);
-    ui.main.innerHTML = head + `<div class="kpis">${[
-        ui.kpi('Total de avarias', H.fmt.int(L.length), [`<span>média ${H.fmt.dec(L.length / Math.max(1, days.length), 1)} por dia com avaria</span>`]),
-        ui.kpi('Tratativas em aberto', H.fmt.int(abertas), [abertas ? `<span class="pill warn">${H.fmt.pct(abertas / L.length, 0)} pendentes</span>` : '<span class="pill good">✓ todas concluídas</span>']),
-        ui.kpi('Hub / XPT / SOC', `${n('origem', 'Hub')} / ${n('origem', 'XPT')} / ${n('origem', 'SOC')}`, ['<span>origem da avaria</span>']),
-        ui.kpi('Líquidas', H.fmt.int(n('tipo', 'Líquida')), [`<span>${H.fmt.pct(n('tipo', 'Líquida') / L.length, 0)} do total</span>`]),
-        ui.kpi('Cortantes', H.fmt.int(n('tipo', 'Cortante')), [`<span>${H.fmt.pct(n('tipo', 'Cortante') / L.length, 0)} do total</span>`]),
-        ui.kpi('Concluídas', H.fmt.pct(concl / L.length, 0), [`<span>${concl} de ${L.length}</span>`]),
-      ].join('')}</div>
-      <div class="grid">
-        ${ui.card('avCh1', 'Evolução diária', 'Avarias por dia, por origem', { w: 8 })}
-        ${ui.card('avCh2', 'Por origem', 'Hub, XPT e SOC', { w: 4 })}
-        ${ui.card('avCh3', 'Por setor', 'Onde a avaria foi identificada', { w: 6 })}
-        ${ui.card('avCh4', 'Líquidas × cortantes', 'Por tipo de avaria', { w: 6 })}
-        ${ui.card('avCh5', 'Responsáveis com mais avarias', 'Quem recebeu no hub, ou a estação que enviou avariado (top 15)', { w: 8, h: 'tall' })}
-        ${ui.card('avCh6', 'Tratativas', 'Concluídas e pendentes', { w: 4 })}
-        ${ui.card('avCh7', 'Evolução mensal', 'Avarias por mês, por origem', { w: 12 })}
-      </div>`;
-    const colO = { Hub: H.color(1), XPT: H.color(2), SOC: H.color(3) };
-    H.render('avCh1', { labels: days.map(H.dayLabel), stacked: true, totals: true, datasets: ORIGENS.map(o => H.bar(o, days.map(d => L.filter(a => a.date === d && a.origem === o).length || null), colO[o])) });
-    H.render('avCh2', { labels: byOrig.map(x => x[0]), legend: false, datasets: [H.bar('Avarias', byOrig.map(x => x[1]), H.color(1))] });
-    H.render('avCh3', { labels: bySetor.map(x => x[0]), horizontal: true, legend: false, datasets: [H.bar('Avarias', bySetor.map(x => x[1]), H.color(2))] });
-    H.render('avCh4', { labels: days.map(H.dayLabel), stacked: true, datasets: TIPOS.map((t, i) => H.bar(t, days.map(d => L.filter(a => a.date === d && a.tipo === t).length || null), H.color(i + 4))) });
-    H.render('avCh5', { labels: byResp.map(x => shortName(x[0])), horizontal: true, legend: false, datasets: [H.bar('Avarias', byResp.map(x => x[1]), H.color(1))] });
-    H.render('avCh6', { labels: TRATS, legend: false, datasets: [H.bar('Avarias', TRATS.map(t => L.filter(a => a.trat === t).length), H.color(3))] });
-    H.render('avCh7', { labels: months.map(m => m.split('-').reverse().join('/')), stacked: true, totals: true, datasets: ORIGENS.map(o => H.bar(o, months.map(m => L.filter(a => a.date.startsWith(m) && a.origem === o).length || null), colO[o])) });
+    ls.dash = ls.dash || {};
+    window.AvariasDash.draw({ ui, all: list(), lists: { ORIGENS, TIPOS, SETORES, TRATS }, store: ls.dash, baseOn: baseOn(),
+      head: per => ui.head('Avarias', `Dashboard · ${per} (filtro do topo)`) + subTabs() + noBase(), redraw: () => { lsSave(); drawDash(); } });
   }
 
   // ---------- Eventos ----------
@@ -348,10 +308,12 @@ window.Avarias = (() => {
     const main = ui.main;
     main.addEventListener('click', async e => {
       if (!ui.isActive()) return;
-      const t = e.target.closest('[data-av-view],[data-av-set],[data-av],[data-av-del],[data-av-open],[data-av-tsave],[data-av-relook],[data-av-page]');
+      const t = e.target.closest('[data-av-view],[data-av-goto],[data-av-set],[data-av],[data-av-del],[data-av-open],[data-av-tsave],[data-av-relook],[data-av-page]');
       if (!t) return;
       const d = t.dataset;
       if (d.avView) { ls.view = d.avView; lsSave(); st.open = ''; window.Charts.destroyAll(); draw(); return; }
+      // Do dashboard para a tratativa: abre a ocorrência no Histórico, sem os filtros que poderiam escondê-la.
+      if (d.avGoto) { ls.view = 'hist'; ls.hf = {}; lsSave(); st.q = ''; st.page = 0; st.open = d.avGoto; H.destroyAll(); draw(); return; }
       if (d.avSet) {
         st.form[d.avSet] = st.form[d.avSet] === d.v ? '' : d.v;
         if (d.avSet === 'origem') { if (!isHub(st.form.origem)) st.look = null; else if (normBr(st.form.br) && (!st.look || st.look.br !== normBr(st.form.br))) { runLookup(); return; } }
@@ -405,7 +367,6 @@ window.Avarias = (() => {
       if (t.id === 'avDate' && t.value) { st.date = t.value; drawReg(); }
       else if (t.id === 'avBr') { const br = normBr(t.value); st.form.br = br; t.value = br; if (br && isHub(st.form.origem) && (!st.look || st.look.br !== br)) runLookup(); }
       else if (t.dataset.avHf) { ls.hf = { ...(ls.hf || {}), [t.dataset.avHf]: t.value }; lsSave(); st.page = 0; drawHist(); }
-      else if (t.dataset.avDf) { ls.df = { ...(ls.df || {}), [t.dataset.avDf]: t.value }; lsSave(); drawDash(); }
     });
   }
 

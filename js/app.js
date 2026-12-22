@@ -421,7 +421,6 @@
   const avgPos = arr => { const v = vals(arr).filter(x => x > 0); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
   const avg = arr => { const v = vals(arr); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
   const ratio = (a, b) => (b ? a / b : null);
-  const refLabel = () => state.model.dates[state.ref] || '';
 
   // ================= Componentes =================
   // Telas de operação (Visão geral, Recebimento, HC, Inventário, Reversa, Transporte): os cards são do PERÍODO.
@@ -496,7 +495,7 @@
   const pisoCtx = screenCtx('mapa', { isActive: id => state.tab === id, model: () => state.model, ym: d => ym(d) }); // Mapa e Erros de piso
   const rhCtx = screenCtx('rechora');
   const pcCtx = screenCtx('parcel');
-  const avCtx = screenCtx('avarias');
+  const avCtx = screenCtx('avarias', { model: () => state.model });
   const lcCtx = screenCtx('lanc', { rebuild: () => refresh({ silent: true }) });
   const rgCtx = screenCtx('regional');
   const riCtx = screenCtx('regimport');
@@ -537,7 +536,7 @@
 
   // ---------- Visão geral ----------
   function renderOverview() {
-    const m = state.model, n = idx().length;
+    const m = state.model;
     const r = m.rec, t = m.hc.total, tr = m.tr;
     // Todos os cards são do PERÍODO selecionado (não do último dia): fluxos (volume, rotas, on hold) somam;
     // retratos do dia (HC, inventário, macro aging) e taxas (DS, SPR) são a média dos dias lançados;
@@ -557,6 +556,7 @@
     const invOn = idx().filter(k => m.inv.total[k]);
     const tdpAged = ratio(invOn.reduce((s, k) => s + m.inv.aging.slice(2).reduce((a, g) => a + (g.data[k] || 0), 0), 0), invOn.reduce((s, k) => s + m.inv.total[k], 0));
     const ma = m.inv.ma.T1;
+    const vg = { ui: uiCtx, model: m, days: idx(), ref: state.ref, phdState };   // parte de baixo: js/visao-dash.js
 
     main.innerHTML = head('Visão geral', periodText()) +
       `<div class="kpis">${[
@@ -574,29 +574,8 @@
         kpi('On Hold', f.int(sum(m.rev.onHold)), [sub(`Retorno SOC ${f.int(sum(m.rev.retornoSoc))}`)]),
       ].join('')}</div>
       ${window.RegionalViews && window.Central && window.Central.on() ? window.RegionalViews.overview({ kpi, range: () => uiCtx.range() }) : ''}
-      <div class="grid">
-        ${card('ovVolume', 'Volume real × projetado', 'Recebimento total por dia', { w: 8 })}
-        ${card('ovDs', 'DS e DS D0', 'Linhas tracejadas = metas', { w: 4 })}
-        ${card('ovHc', 'HC presente por turno', 'Pessoas presentes (AM + PM)')}
-        ${card('ovInv', 'Inventário TDP por aging', 'Mais escuro = mais antigo')}
-        ${card('ovResumo', 'Resumo do período', 'Equivalente ao “Acumulado Mês” da guia Gerencial', { w: 12, body: resumoTable() })}
-      </div>`;
-
-    H.render('ovVolume', { labels: labels(), totals: false, datasets: [
-      H.bar('Vol real', sl(r.total), H.color(1)),
-      H.line('Vol projetado', sl(r.projetado), H.color(2)),
-    ] });
-    H.render('ovDs', { labels: labels(), yFormat: v => f.pct(v, 0), tooltipFormat: v => f.pct(v, 2), yMin: dsMin(), yMax: 1, datasets: [
-      H.line('DS', sl(tr.ds), H.color(2)),
-      H.line('DS D0', sl(tr.dsD0), H.color(1)),
-      H.ref(`Meta DS ${f.pct(META.dsMin, 0)}`, META.dsMin, n, H.color(2)),
-      H.ref(`Meta D0 ${f.pct(META.dsD0Min, 0)}`, META.dsD0Min, n, H.color(1)),
-    ] });
-    H.render('ovHc', { labels: labels(), stacked: true, totals: true, datasets: [
-      H.bar('AM', sl(m.hc.am.presente), H.color(2)),
-      H.bar('PM', sl(m.hc.pm.presente), H.color(1)),
-    ] });
-    renderAgingChart('ovInv');
+      ${window.VisaoDash.html(vg)}`;
+    window.VisaoDash.draw({ ...vg, labels: labels(), dsMin: dsMin(), aging: renderAgingChart });
   }
   // PHD do período: pacotes do período ÷ (pessoas + diaristas) do período, só nos dias com volume e pessoas
   // (a mesma conta do PHD por semana e das Reuniões). dw = diaristas no período (para o selo da meta).
@@ -609,32 +588,6 @@
     const v = [...vals(state.model.tr.ds), ...vals(state.model.tr.dsD0)];
     const lo = Math.min(...v, META.dsD0Min);
     return Math.max(0, Math.floor((lo - 0.02) * 50) / 50);
-  }
-
-  function resumoTable() {
-    const m = state.model, i = state.ref, t = m.hc.total;
-    const rows = [
-      ['Volume', f.int(sum(m.rec.total)), f.int(m.rec.total[i])],
-      ['Vol projetado', f.int(sum(m.rec.projetado)), f.int(m.rec.projetado[i])],
-      ['Packed XPT', f.int(sum(m.rec.packedXpt)), f.int(m.rec.packedXpt[i])],
-      ['% ABS', f.pct(ratio(sum(t.abs), sum(t.presente))), f.pct(ratio(t.abs[i] || 0, t.presente[i]))],
-      ['ABS', f.int(sum(t.abs)), f.int(t.abs[i])],
-      ['% DW', f.pct(ratio(sum(t.diaristas), sum(t.presente))), f.pct(ratio(t.diaristas[i] || 0, t.presente[i]))],
-      ['DW', f.int(sum(t.diaristas)), f.int(t.diaristas[i])],
-      ['PHD', f.int(phdPeriod().phd), f.int(m.phd.phd[i])],
-      ['ON Hold', f.int(sum(m.rev.onHold)), f.int(m.rev.onHold[i])],
-      ['Avaria HUB', f.int(sum(m.rev.avariaHub)), f.int(m.rev.avariaHub[i])],
-      ['Avaria SOC', f.int(sum(m.rev.avariaSoc)), f.int(m.rev.avariaSoc[i])],
-      ['Avaria XPT', f.int(sum(m.rev.avariaXpt)), f.int(m.rev.avariaXpt[i])],
-      ['Retorno SOC', f.int(sum(m.rev.retornoSoc)), f.int(m.rev.retornoSoc[i])],
-      ['Rotas', f.int(sum(m.tr.rotas)), f.int(m.tr.rotas[i])],
-      ['ATs no piso', f.int(sum(m.tr.ats)), f.int(m.tr.ats[i])],
-      ['SPR (média)', f.dec(avgPos(m.tr.spr)), f.dec(m.tr.spr[i])],
-      ['DS (média)', f.pct(avg(m.tr.ds), 2), f.pct(m.tr.ds[i], 2)],
-      ['DS D0 (média)', f.pct(avg(m.tr.dsD0), 2), f.pct(m.tr.dsD0[i], 2)],
-    ];
-    return `<div class="table-wrap full"><table><thead><tr><th>Indicador</th><th>Período</th><th>${refLabel()}</th></tr></thead>
-      <tbody>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   function renderAgingChart(id) {

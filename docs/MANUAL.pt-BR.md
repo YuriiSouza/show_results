@@ -69,8 +69,16 @@ vale a gravação mais recente de cada ID, e excluir só marca a linha como excl
 - **Histórico**: período do filtro do topo, busca por BR/colaborador, filtros por origem, tipo, setor e tratativa, ordem por
   data, paginação (50 por página) e **Exportar CSV**. **Detalhes** abre a tratativa (Aberto, Em análise, Concluído), a ação
   tomada e a evidência, com o histórico de mudanças.
-- **Dashboard**: total, tratativas em aberto, Hub/XPT/SOC, líquidas, cortantes, % concluídas; evolução diária e mensal, por
-  origem, por setor, por tipo, responsáveis com mais avarias e tratativas. Filtros de origem, tipo, setor e colaborador.
+- **Dashboard**: total e taxa por 10 mil recebidos comparados com o período anterior, setor e dia piores, tratativas em
+  aberto por idade (clique na BR para abrir), evolução (dia, semana ou mês, conforme o período) e rankings.
+
+### Estratificar (Avarias, Parcel e Mapa de piso)
+
+- Clique em qualquer barra, nome ou número para filtrar a tela toda; clique de novo (ou na etiqueta do topo) para tirar.
+  Dá para marcar mais de um valor. Os filtros ficam salvos no aparelho.
+- A tabela **Estratificar** cruza dois campos à sua escolha (ex.: setor × dia da semana). Cor mais forte = mais casos;
+  **⇄** troca linhas e colunas e **% da linha** mostra a divisão de cada linha.
+- **▲▼** compara com o período anterior do mesmo tamanho. Só aparece quando há histórico para esse período inteiro.
 
 ## Parcel (relatório de contagem + rastreio no SPX)
 
@@ -228,11 +236,15 @@ T1 usa as colunas **PM** das guias e T3 as colunas **AM**; o Report Geral é o *
 Para quem apresenta sempre os mesmos números numa reunião.
 - **＋ Nova reunião**: nome, **período padrão** (ontem, hoje, últimos 7 dias, semana passada, esta semana, mês atual, mês
   anterior ou escolher na hora) e os **indicadores**, na ordem da apresentação (recebimento, HC e PHD, transporte,
-  inventário e reversa).
+  inventário, reversa e, com a planilha do hub ligada, os **painéis regionais** e o HSE: Leftover, Conferência, Auto Add,
+  Expedição, SPI, DDS, OPA…). O HSE é por semana: a reunião de "ontem" mostra a semana mais recente que tem painel.
 - **▶ Apresentar**: escolha o período ou as datas (De / Até) e clique num dia para tirar ou pôr de volta. Mostra a tabela
   com os dias lado a lado e a coluna **Período** (soma, média ou último dia, conforme o indicador; % e PHD são ponderados),
   em verde/vermelho pela meta, e um gráfico por indicador.
-- **⛶ Modo apresentação**: tela cheia, um slide de resumo e um por indicador (← → ou os botões; Esc sai).
+- **⛶ Modo apresentação**: tela cheia com capa, resumo (o título já diz o que ficou fora da meta), um slide por indicador
+  e a tabela dia a dia. ← → ou espaço trocam o slide (no celular, arraste o dedo), a barra de baixo pula para qualquer
+  slide e Esc sai. Em reuniões de até 3 dias o gráfico mostra também os dias anteriores, mais claros, para comparar;
+  se só houver até 3 valores lançados, aparecem barras largas ao lado da meta.
 - As reuniões ficam na guia **Reunioes** da planilha do hub (vale a gravação mais recente de cada ID; excluir só marca a
   linha) e aparecem para toda a equipe. Gerente (só consulta) apresenta, mas não cria nem altera.
 
@@ -376,7 +388,8 @@ Meta **457** (`METAS.phd` em `js/config.js`):
 - Na sub-aba **Rastreio**, o botão **Salvar resultado** grava o resultado do dia na guia **Parcel** da planilha-base
   (uma linha por salvamento, com os pacotes em JSON; salvar de novo o mesmo dia substitui). O dia é o do campo "Dia" do report.
 - A sub-aba **Histórico (operadores)** mostra, para o período do filtro do app, os pacotes por **operador do missing**
-  (quantidade, dias, situação), para o líder dar o feedback, e a lista de pacotes com filtros. Funciona também no mobile.
+  (quantidade, dias, situação), para o líder dar o feedback, e a lista de pacotes com filtros. Funciona também no mobile. Dá para estratificar por operador,
+  motorista, gaiola, letra, hora do missing, destino e dia da semana; o filtro vale também para as tabelas e para "Copiar lista".
 
 ## Multi-hub (em teste local)
 
@@ -455,8 +468,8 @@ Com `CENTRAL_SHEET_URL` preenchido em `js/config.js`, o app passa a ler a **plan
 ## Mapa de piso e Erros de piso (grupo Piso)
 
 - **Mapa de piso** tem duas sub-abas: **Mapa do turno** e **Dashboard** (mapas salvos no período do filtro do topo: turnos,
-  pessoas, rodízio, polivalência, diaristas, intervalos, pessoas por função/turno, cobertura das vagas, movimentos por letra e a
-  matriz pessoa × função). O quadro do 2º Sorting/Auditoria e as listas antigas por letra abrem recolhidos ao entrar na tela.
+  pessoas, rodízio, diaristas, intervalos, cobertura das vagas por função e turno, quem ficou sempre na mesma função e a
+  matriz pessoa × função, com estratificação por função, turno, mesa ou letra, pessoa e dia da semana). O quadro do 2º Sorting/Auditoria e as listas antigas por letra abrem recolhidos ao entrar na tela.
 - **Erros de piso** tem duas sub-abas: **Registro do turno** (formulário e lista do turno) e **Análise do período** (filtros por
   tipo; erros por dia, turno e hora; taxa por mil pacotes recebidos; letra, bancada, gaiola, pessoas, operadores SPX e origem).
 

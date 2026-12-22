@@ -471,5 +471,5 @@ window.RegionalViews = (() => {
   const setConsolTab = t => ls.set('rvConsolTab', t);
   function consol(tab, list, rg, ctx) { return draw(tab, ctx, source(list, rg), true); }
 
-  return { renderHub, overview, consol, consolTab, setConsolTab, tabsHtml, TABS, _: { source, tone, FX } };
+  return { renderHub, overview, consol, consolTab, setConsolTab, tabsHtml, TABS, FX, fmtp, _: { source, tone, FX } };
 })();

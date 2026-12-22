@@ -100,7 +100,7 @@ sem framework e sem bundler, Google Sheets como banco (sem servidor próprio). R
 
 ## Validação antes de dar por pronto
 
-1. `npm test` — sempre (Node 24: `export ASDF_NODEJS_VERSION=24.2.0`). Hoje: 58 testes passando.
+1. `npm test` — sempre (Node 24: `export ASDF_NODEJS_VERSION=24.2.0`). Hoje: 87 testes passando.
 2. Regra de negócio nova ou alterada: teste novo em `test/` (regras puras em `*-core.js`).
 3. Mudou tela ou CSS: abrir e olhar — `npx electron .` (app real) ou `node scripts/serve.js` →
    http://127.0.0.1:8080 (modo demonstração, dados fictícios). Conferir tema claro e escuro e o console sem erros.

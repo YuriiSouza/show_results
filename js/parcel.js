@@ -288,41 +288,14 @@ window.Parcel = (() => {
   function refreshSelection() { const c = $('pcCount'); if (c) c.innerHTML = countHtml(); syncAll(); drawBar(); }
 
   // ---------- Dashboard do relatório importado (segue os filtros) ----------
-  const DASH_PREF = [/count type/i, /^destino$/i, /final status/i, /^operator$/i, /next step/i, /scanned status/i];
-  function dashCols() {
-    // Colunas de data/hora ou quase sem repetição não servem como categoria de gráfico.
-    const isTime = c => { const v = st.distinct[c].slice(0, 20).map(x => x[0]).filter(Boolean); return v.length > 0 && v.filter(x => /\d{1,4}[\/-]\d{1,2}[\/-]\d{1,4}|\d{1,2}:\d{2}/.test(x)).length >= v.length * 0.6; };
-    const ok = c => st.distinct[c] && st.distinct[c].length > 1 && !isTime(c) && st.distinct[c].length <= Math.max(2, st.rows.length * 0.7);
-    const out = [];
-    DASH_PREF.forEach(re => { const c = st.headers.findIndex((h, i) => re.test(h) && ok(i) && !out.includes(i)); if (c >= 0) out.push(c); });
-    st.headers.forEach((_, c) => { if (out.length < 4 && ok(c) && !out.includes(c) && st.distinct[c].length <= 30) out.push(c); });
-    return out.slice(0, 4);
-  }
-  const countBy = (idxs, c) => {
-    const m = new Map();
-    idxs.forEach(i => { const v = st.rows[i][c] || '(vazio)'; m.set(v, (m.get(v) || 0) + 1); });
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
-  };
-  // Top 10 + "Outros", para o gráfico de barras deitadas.
-  const top = list => {
-    const head = list.slice(0, 10), rest = list.slice(10).reduce((s, [, n]) => s + n, 0);
-    return rest ? [...head, ['Outros', rest]] : head;
-  };
+  // Os gráficos ficam em js/parcel-dash.js; clicar neles muda os mesmos filtros de coluna da tabela.
+  const repStore = {}, resStore = {};
   function drawDash() {
     const k = $('pcKpis'), d = $('pcDash');
     if (!k || !d) return;
-    const cols = dashCols();
-    const main = cols[0];
-    const byMain = main != null ? countBy(st.view, main) : [];
-    k.innerHTML = [
-      ui.kpi('Linhas', H.fmt.int(st.view.length), [`<span>de ${H.fmt.int(st.rows.length)} no arquivo</span>`]),
-      ...(byMain.length > 8 ? [] : byMain).slice(0, 5).map(([v, n]) => ui.kpi(esc(`${st.headers[main]}: ${v}`), H.fmt.int(n), [`<span>${H.fmt.pct(st.view.length ? n / st.view.length : null, 0)} das linhas filtradas</span>`])),
-    ].join('');
-    d.innerHTML = cols.map((c, i) => ui.card('pcCh' + i, esc(st.headers[c]), 'Linhas filtradas por valor', { w: cols.length === 1 ? 12 : cols.length === 3 ? 4 : 6 })).join('');
-    cols.forEach((c, i) => {
-      const data = top(countBy(st.view, c));
-      H.render('pcCh' + i, { labels: data.map(x => x[0]), horizontal: true, legend: false, datasets: [H.bar('Linhas', data.map(x => x[1]), H.color(i % 2 ? 2 : 1))] });
-    });
+    window.ParcelDash.report({ ui, kpis: k, grid: d, data: st, store: repStore,
+      setFilter: (c, vals) => { if (vals.length) st.filters[c] = new Set(vals); else delete st.filters[c]; },
+      redraw: () => { persist(); applyFilters(); drawFilters(); drawTable(); drawBar(); drawDash(); } });
   }
 
   // ---------- Resultado ----------
@@ -422,10 +395,7 @@ window.Parcel = (() => {
         ui.kpi('Sem missing / erro', `${n('nomiss')} / ${n('err')}`, ['<span>no rastreio</span>']),
       ].join('')}</div>
       <div class="grid">
-        ${st.run ? '' : ui.card('pcR1', 'Por motorista', 'Pacotes com AT no dia', { w: 4 })}
-        ${st.run ? '' : ui.card('pcR2', 'Por gaiola', 'Pacotes com AT no dia', { w: 4 })}
-        ${st.run ? '' : ui.card('pcR3', 'Por operador do missing', 'Quem marcou o missing', { w: 4 })}
-        ${st.run || !n('xpt') ? '' : ui.card('pcR4', 'Pacotes de outro XPT / estação', 'Destino pelo Sort Code', { w: 12, h: 'short' })}
+        ${st.run || !done ? '' : window.ParcelDash.results({ ui, items: all.filter(x => x.s !== 'wait' && x.s !== 'err').map(toItem), store: resStore, redraw: drawResults })}
         ${st.run ? '' : reportCard()}
         <section class="card w12">
           <div class="card-head"><div><div class="card-title">Pacotes consultados</div><div class="card-sub" id="pcRCount"></div></div>
@@ -438,16 +408,7 @@ window.Parcel = (() => {
         </section>
       </div>`;
     drawResultFilters(); drawResultTable();
-    if (!st.run) {
-      const okRows = all.filter(x => x.s === 'ok');
-      const cnt = (list, get) => { const m = new Map(); list.forEach(x => { const v = get(x) || '(não informado)'; m.set(v, (m.get(v) || 0) + 1); }); return top([...m.entries()].sort((a, b) => b[1] - a[1])); };
-      const bar = (id, data, color) => H.render(id, { labels: data.map(x => x[0]), horizontal: true, legend: false, datasets: [H.bar('Pacotes', data.map(x => x[1]), color)] });
-      bar('pcR1', cnt(okRows, x => x.row.driverName), H.color(1));
-      bar('pcR2', cnt(okRows, x => x.row.cage), H.color(2));
-      bar('pcR3', cnt(all.filter(x => x.row && x.row.missingOperator), x => x.row.missingOperator), H.color(3));
-      if (n('xpt')) bar('pcR4', cnt(all.filter(x => x.s === 'xpt'), x => xptLabel(x)), H.color(5));
-      syncReport();
-    }
+    if (!st.run) syncReport();
   }
 
   // Filtros da tabela de resultado: todos aceitam mais de um valor ao mesmo tempo.
@@ -526,15 +487,17 @@ window.Parcel = (() => {
   // Operador que aparece como e-mail @shopee.com não é do time do hub: o pacote é salvo, mas sem operador
   // (não entra na lista de operadores para feedback).
   const skipOp = op => /@shopee\.com\s*$/i.test(String(op || ''));
+  // Pacote consultado no formato da guia Parcel.
+  function toItem(x) {
+    const r = x.row || {};
+    return { c: x.code, s: x.s, op: skipOp(r.missingOperator) ? '' : r.missingOperator || '', mt: r.missingTs || null, at: r.atBefore || '', cage: r.cage || '',
+      dn: r.driverName || '', di: r.driverId || '', dest: x.s === 'xpt' ? xptLabel(x) : '', dmg: r.damage || '' };
+  }
   async function saveResult() {
     if (st.run || !baseOn()) return;
     const B = window.Base;
     const iso = st.rep.date || defaultDate();
-    const items = rowsDone().filter(x => x.s !== 'wait' && x.s !== 'err').map(x => {
-      const r = x.row || {};
-      return { c: x.code, s: x.s, op: skipOp(r.missingOperator) ? '' : r.missingOperator || '', mt: r.missingTs || null, at: r.atBefore || '', cage: r.cage || '',
-        dn: r.driverName || '', di: r.driverId || '', dest: x.s === 'xpt' ? xptLabel(x) : '', dmg: r.damage || '' };
-    });
+    const items = rowsDone().filter(x => x.s !== 'wait' && x.s !== 'err').map(toItem);
     if (!items.length) return ui.toast('Não há pacotes consultados para salvar.', true);
     const cur = B.parcelGet(iso);
     if (cur && !(await uiConfirm(`Já existe um resultado salvo para ${brDay(iso)} (${cur.items.length} pacotes, por ${cur.user}). Substituir pelo resultado atual (${items.length} pacotes)?`, { ok: 'Substituir' }))) return;
@@ -550,6 +513,9 @@ window.Parcel = (() => {
     const days = (B ? B.parcelList() : []).filter(p => !r || (p.date >= r.from && p.date <= r.to));
     return { days, items: days.flatMap(p => p.items.map(x => ({ ...x, date: p.date, by: p.user }))) };
   }
+  // Filtros do dashboard do histórico (hub.parcel → dash): valem também para as tabelas de operadores e de pacotes.
+  const hStore = saved.dash = saved.dash || {};
+  const histView = () => window.ParcelDash.histFilter(histItems().items, hStore);
   const HSTATUS = [['ok', 'Com AT no dia'], ['noat', 'Sem AT no dia'], ['avaria', 'Avaria'], ['xpt', 'Outro XPT'], ['nomiss', 'Sem missing']];
   const hfOps = items => [...new Set(items.map(x => x.op).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   function drawHist() {
@@ -569,7 +535,11 @@ window.Parcel = (() => {
         para todos os usuários. Para ver outros dias, mude o <b>período</b> no filtro do topo.</p></div>`;
       return;
     }
-    const withOp = items.filter(x => x.op);
+    const all = (window.Base.parcelList() || []).flatMap(p => p.items.map(x => ({ ...x, date: p.date, by: p.user })));
+    const dash = window.ParcelDash.hist({ ui, items, all, store: hStore, redraw: () => { persist(); drawHist(); } });
+    const view = histView();
+    if (!view.length) { el.innerHTML = dash.html; return; }
+    const withOp = view.filter(x => x.op);
     const byOp = new Map();
     withOp.forEach(x => {
       const o = byOp.get(x.op) || { op: x.op, n: 0, days: new Set(), ok: 0, noat: 0, avaria: 0, xpt: 0, nomiss: 0, last: '' };
@@ -577,23 +547,13 @@ window.Parcel = (() => {
       byOp.set(x.op, o);
     });
     const ops = [...byOp.values()].sort((a, b) => b.n - a.n || a.op.localeCompare(b.op, 'pt-BR'));
-    const n = s => items.filter(x => x.s === s).length;
-    el.innerHTML = `
-      <div class="kpis">${[
-        ui.kpi('Dias com resultado salvo', H.fmt.int(days.length), [`<span>${per}</span>`]),
-        ui.kpi('Pacotes registrados', H.fmt.int(items.length), [`<span>${H.fmt.int(n('ok'))} com AT · ${H.fmt.int(n('noat'))} sem AT</span>`]),
-        ui.kpi('Operadores envolvidos', H.fmt.int(ops.length), ['<span>operador do missing</span>']),
-        ui.kpi('Operador com mais pacotes', ops[0] ? esc(ops[0].op) : '—', [ops[0] ? `<span>${ops[0].n} pacote(s) em ${ops[0].days.size} dia(s)</span>` : '']),
-        ui.kpi('Avarias / outro XPT', `${n('avaria')} / ${n('xpt')}`, ['<span>no período</span>']),
-      ].join('')}</div>
-      <div class="grid">
-        ${ui.card('pcH1', 'Pacotes por operador', 'Operador do missing · período do filtro', { w: 6, h: 'tall' })}
-        ${ui.card('pcH2', 'Pacotes por dia', 'Resultados salvos no período', { w: 6, h: 'tall' })}
+    el.innerHTML = dash.html + `
+      <div class="grid es-more">
         ${ui.card('', 'Operadores para feedback', `${ops.length} operador(es) · clique em um nome para ver os pacotes dele`, { w: 12,
           tools: '<button class="tool" data-pc="hist-copy" title="Copia a lista de operadores e quantidades">Copiar lista</button>',
-          body: `<div class="table-wrap"><table class="pc-table"><thead><tr><th class="left">Operador do missing</th><th>Pacotes</th><th>Dias</th><th>Com AT</th><th>Sem AT</th><th>Avaria</th><th>Outro XPT</th><th class="left">Último dia</th></tr></thead><tbody>
+          body: `<div class="table-wrap"><table class="pc-table"><thead><tr><th class="left">Operador do missing</th><th>Pacotes</th><th class="left">Composição</th><th>Dias</th><th>Com AT</th><th>Sem AT</th><th>Avaria</th><th>Outro XPT</th><th class="left">Último dia</th></tr></thead><tbody>
             ${ops.map(o => `<tr class="${st.hf.op.has(o.op) ? 'hl' : ''}"><td class="left"><button class="link" data-pc-hop="${esc(o.op)}">${esc(o.op)}</button></td>
-              <td><b>${o.n}</b></td><td>${o.days.size}</td><td>${o.ok}</td><td>${o.noat}</td><td>${o.avaria}</td><td>${o.xpt}</td><td class="left">${brDay(o.last)}</td></tr>`).join('')}
+              <td><b>${o.n}</b></td><td class="left">${window.ParcelDash.composition(o)}</td><td>${o.days.size}</td><td>${o.ok}</td><td>${o.noat}</td><td>${o.avaria}</td><td>${o.xpt}</td><td class="left">${brDay(o.last)}</td></tr>`).join('')}
             </tbody></table></div>` })}
         <section class="card w12">
           <div class="card-head"><div><div class="card-title">Pacotes registrados</div><div class="card-sub" id="pcHCount"></div></div></div>
@@ -601,13 +561,10 @@ window.Parcel = (() => {
           <div id="pcHTable"></div>
         </section>
       </div>`;
-    const topOps = top(ops.map(o => [o.op, o.n]));
-    H.render('pcH1', { labels: topOps.map(x => x[0]), horizontal: true, legend: false, datasets: [H.bar('Pacotes', topOps.map(x => x[1]), H.color(1))] });
-    H.render('pcH2', { labels: days.map(d => H.dayLabel(d.date)), stacked: true, datasets: HSTATUS.slice(0, 4).map(([k, l], i) =>
-      H.bar(l, days.map(d => d.items.filter(x => x.s === k).length || null), [H.css('--good'), H.css('--bad'), H.color(4), H.color(2)][i])) });
-    drawHistFilters(items); drawHistTable(items);
+    dash.after();
+    drawHistFilters(view); drawHistTable(view);
   }
-  function drawHistFilters(items = histItems().items) {
+  function drawHistFilters(items = histView()) {
     const el = $('pcHFilters');
     if (!el) return;
     const vals = hfOps(items), act = vals.filter(v => st.hf.op.has(v));
@@ -623,7 +580,7 @@ window.Parcel = (() => {
         </div></details>
       <button class="tool" data-pc="hclear">Limpar filtros</button>`;
   }
-  function drawHistTable(items = histItems().items) {
+  function drawHistTable(items = histView()) {
     const el = $('pcHTable');
     if (!el) return;
     const q = st.hf.q.trim().toLowerCase();
@@ -647,7 +604,7 @@ window.Parcel = (() => {
       </tbody></table></div>${list.length ? '' : ui.empty('Nenhum pacote com esses filtros.')}`;
   }
   function copyHist() {
-    const { items } = histItems(), r = ui.range();
+    const items = histView(), r = ui.range();
     const m = new Map();
     items.filter(x => x.op).forEach(x => m.set(x.op, (m.get(x.op) || 0) + 1));
     const lines = [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR')).map(([op, k]) => `${op}\t${k}`);
@@ -864,7 +821,7 @@ window.Parcel = (() => {
       const t = e.target, d = t.dataset;
       if (d.pcHval != null) {
         if (t.checked) st.hf.op.add(d.pcHval); else st.hf.op.delete(d.pcHval);
-        const box = t.closest('.pc-filter'), k = hfOps(histItems().items).filter(v => st.hf.op.has(v)).length;
+        const box = t.closest('.pc-filter'), k = hfOps(histView()).filter(v => st.hf.op.has(v)).length;
         box.classList.toggle('active', k > 0);
         box.querySelector('summary').innerHTML = `Operador${k ? ` <b>${k}</b>` : ''}`;
         persist(); drawHistTable(); return;

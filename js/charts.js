@@ -68,7 +68,7 @@ window.Charts = (() => {
   }
 
   function render(id, { labels, datasets, stacked = false, yFormat = fmt.int, totals = false, horizontal = false,
-                        yMin, yMax, legend = datasets.length > 1, tooltipFormat, onClick } = {}) {
+                        yMin, yMax, legend = datasets.length > 1, refLegend = true, tooltipFormat, onClick } = {}) {
     const canvas = document.getElementById(id);
     if (!canvas) return null;
     if (registry.has(id)) registry.get(id).destroy();
@@ -104,7 +104,8 @@ window.Charts = (() => {
         plugins: {
           legend: { display: legend, position: 'top', align: 'start',
                     labels: { usePointStyle: true, pointStyle: 'rectRounded', boxWidth: 10, boxHeight: 10, padding: 14,
-                              sort: (a, b) => a.datasetIndex - b.datasetIndex } },
+                              sort: (a, b) => a.datasetIndex - b.datasetIndex,
+                              filter: (it, d) => refLegend || !d.datasets[it.datasetIndex].isRef } },
           tooltip: {
             backgroundColor: css('--surface'), titleColor: css('--text'), bodyColor: css('--text-2'),
             borderColor: css('--border'), borderWidth: 1, padding: 10, boxPadding: 4, usePointStyle: true,
