@@ -14,8 +14,8 @@ window.Updater = (() => {
 
   const parse = v => String(v).replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
   const newer = (a, b) => { const x = parse(a), y = parse(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const clean = err => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const esc = window.Util.escHtml;
+  const clean = window.Util.cleanErr;
   const dlg = () => document.getElementById('updateDlg');
 
   function render(extra = {}) {

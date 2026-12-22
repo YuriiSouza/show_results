@@ -9,9 +9,9 @@ window.RegionalViews = (() => {
   const CT = () => window.Central;
 
   // ---------- Datas ----------
-  const isoAdd = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const isoAdd = window.Util.addDays;
   const days = (from, to) => { const out = []; for (let d = from; d <= to; d = isoAdd(d, 1)) out.push(d); return out; };
-  const br = iso => (iso ? iso.split('-').reverse().join('/') : '');
+  const br = window.Util.brDate;
   const brs = iso => br(iso).slice(0, 5);
   const weekTxt = iso => (iso ? `${brs(isoAdd(iso, -6))} a ${brs(iso)}` : '');
 
@@ -152,7 +152,7 @@ window.RegionalViews = (() => {
   const TABS = [['geral', 'Visão geral'], ['left', 'Leftover'], ['conf', 'Conferência'], ['prod', 'Produtividade'], ['exp', 'Expedição e Auto Add'], ['inv', 'Inventário e qualidade'], ['hse', 'HSE']];
   const MAIN = ['reg.sweeper', 'reg.outraRota', 'reg.leftover.pct', 'reg.conf.tempo', 'reg.prod.phd', 'reg.autoAdd.pct', 'reg.exp.pct', 'reg.aging24'];
   const HSEP = R.HSE.map(x => x.path);
-  const ls = { get(k, d) { try { const v = localStorage.getItem('hub.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('hub.' + k, JSON.stringify(v)); } catch (e) { /* sem espaço */ } } };
+  const ls = window.Util.prefs();
   const tabsHtml = (cur, attr, extra = []) => `<div class="pc-tabs rv-tabs" role="tablist">${[...extra, ...TABS].map(([k, l]) => `<button role="tab" class="${k === cur ? 'active' : ''}" ${attr}="${k}">${esc(l)}</button>`).join('')}</div>`;
 
   // Tile de um indicador no dia de referência: todos os hubs (média) ou um hub.

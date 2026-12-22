@@ -10,8 +10,8 @@ window.Admin = (() => {
   let ui = null, bound = false;
   const st = { view: 'users', user: null, hub: null, q: '' };
   const $ = id => document.getElementById(id);
-  const when = iso => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
-  const opts = (list, cur) => list.map(v => `<option ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  const when = iso => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: window.Util.TZ, day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+  const opts = (list, cur) => window.Util.options(list, cur);
   const emptyUser = () => ({ email: '', nome: '', papel: 'Analista', hubs: [], status: 'ativo', isNew: true });
   // Metas do hub: [chave, rótulo, é percentual].
   const METAS = [['absMax', '% ABS máximo', true], ['dsMin', '% DS mínimo', true], ['dsD0Min', '% DS D0 mínimo', true],
@@ -206,7 +206,7 @@ window.Admin = (() => {
       if (v !== '' && isFinite(Number(v))) METASv[i.dataset.meta] = def[2] ? Number(v) / 100 : Number(v);
     });
     const JANv = {};
-    ['AM', 'PM1', 'PM2'].forEach(t => {
+    window.Util.TURNOS.forEach(t => {
       const g = k => { const i = ui.main.querySelector(`[data-jan="${t}.${k}"]`); return i ? i.value : ''; };
       JANv[t] = g('inicio') && g('fim') ? { inicio: g('inicio'), fim: g('fim'), ...(g('backlogAntes') ? { backlogAntes: g('backlogAntes') } : {}) } : null;
     });
@@ -265,7 +265,7 @@ window.Admin = (() => {
       targets.set(ano, t);
       return t;
     };
-    const clean = e => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    const clean = window.Util.cleanErr;
     let months = 0;
     const errors = [];
     try {
@@ -316,7 +316,7 @@ window.Admin = (() => {
     if (file.id === src) return ui.toast('A planilha do hub não pode ser a planilha-base antiga.', true);
     if (!(await window.uiConfirm(`Copiar os dados da planilha-base antiga para a planilha ${h.id} ${file.ano}? A planilha antiga só é lida.`, { ok: 'Migrar' }))) return;
     const say = t => { st.migMsg = t; const el = $('adMigMsg'); if (el) el.textContent = t; };
-    const clean = e => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    const clean = window.Util.cleanErr;
     // Linha comparável: tudo como texto, sem as células vazias do fim (a API do Google não devolve as do fim).
     const key = r => { const c = (r || []).map(x => (x == null ? '' : String(x))); while (c.length && c[c.length - 1] === '') c.pop(); return JSON.stringify(c); };
     st.migrating = true; draw();
@@ -364,7 +364,7 @@ window.Admin = (() => {
     const since = Date.now() - 7 * 864e5, week = (lg.rows || []).filter(r => Date.parse(r[0]) >= since);
     const n = lv => week.filter(r => r[1] === lv).reduce((s, r) => s + (Number(r[9]) || 1), 0);
     const local = window.AppLog ? window.AppLog.recent().slice().reverse() : [];
-    const when2 = t => (t ? new Date(t).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
+    const when2 = t => (t ? new Date(t).toLocaleString('pt-BR', { timeZone: window.Util.TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
     ui.main.innerHTML = ui.head('Administração', 'Erros e alertas enviados pelos aparelhos') + tabs() + `
       <div class="adm-logbar"><label>Hub <select id="adLogHub">${CT().hubs().map(h => `<option value="${esc(h.id)}" ${h.id === lg.hub ? 'selected' : ''}>${esc(h.id)}</option>`).join('')}</select></label>
         <label>Nível <select id="adLogLv"><option value="">Todos</option><option value="error" ${lg.level === 'error' ? 'selected' : ''}>Erros</option><option value="warn" ${lg.level === 'warn' ? 'selected' : ''}>Alertas</option></select></label>

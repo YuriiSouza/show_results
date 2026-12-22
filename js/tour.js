@@ -471,7 +471,7 @@ window.Tour = (() => {
     place();
   }
 
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = window.Util.escHtml;
   function render(step, el) {
     const title = typeof step.title === 'function' ? step.title(Array.isArray(el) ? el[0] : el) : step.title;
     const n = st.steps.length, i = st.i, last = i === n - 1;

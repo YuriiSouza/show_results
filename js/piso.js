@@ -6,8 +6,9 @@ window.Piso = (() => {
   const H = window.Charts;
   const esc = H.esc;
   const PC = window.ParcelCore;
-  const TZ = 'America/Sao_Paulo';
-  const TURNOS = ['AM', 'PM1', 'PM2'];
+  const U = (typeof window !== 'undefined' && window.Util) || require('./util.js'); // no Node (testes) vem do require
+  const { TZ, TURNOS, todayIso, brShort, janTxt, shortName, countBy } = U;
+  const br = U.brDate;
   const FUNCS = { ind: 'Indução', rec: 'Recebimento/Etiquetagem', sort: 'Sorting', s2: '2º Sorting', aud: 'Auditoria', desc: 'Descarga', xpt: 'XPT', s5: '5S', gaio: 'Gaioleiros', int: 'Intervalo' };
   const HIST_DAYS = 10; // o rodízio olha os últimos 10 dias
   const REC_SIZE = 2; // pessoas por posto de recebimento/etiquetagem: quem recebe (bipa) e quem etiqueta
@@ -26,13 +27,9 @@ window.Piso = (() => {
   const baseOn = () => !!(B() && B().enabled());
   const clone = x => JSON.parse(JSON.stringify(x));
   const LSK = 'hub.piso';
-  const ls = (() => { try { return JSON.parse(localStorage.getItem(LSK)) || {}; } catch (e) { return {}; } })();
-  const lsSave = () => { try { localStorage.setItem(LSK, JSON.stringify(ls)); } catch (e) { /* sem armazenamento */ } };
-  const todayIso = () => new Date().toLocaleDateString('sv-SE', { timeZone: TZ });
+  const { data: ls, save: lsSave } = U.screenPrefs(LSK);
   const nowHm = () => new Date().toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
   const hmOf = ts => new Date(ts * 1000).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
-  const br = iso => iso.split('-').reverse().join('/');
-  const brShort = iso => iso.split('-').reverse().slice(0, 2).join('/');
   let ui = null;
 
   // ---------- Nomes ----------
@@ -1363,7 +1360,6 @@ window.Piso = (() => {
   };
   // Janela de recebimento do turno (config RECEB_JANELAS). null = turno sem janela (etiquetagem sem etiquetador).
   const janelaDe = turno => { const J = (window.APP_CONFIG && window.APP_CONFIG.RECEB_JANELAS) || { AM: { inicio: '22:00', fim: '05:30' } }; return J[turno] || null; };
-  const janTxt = w => (w ? `${w.inicio}${w.inicio > w.fim ? ' da véspera' : ''} às ${w.fim}` : 'sem janela');
   const rotaLetra = r => { const m = String(r || '').toUpperCase().trim().match(/^([A-Z]{1,2})\s*-?\s*\d*/); return m ? m[1] : ''; };
   const rotaNum = r => { const m = String(r || '').toUpperCase().trim().match(/^[A-Z]{1,2}\s*-?\s*(\d+)/); return m ? +m[1] : 0; };
   const mapOfDay = (iso, turno) => (baseOn() ? B().mapaGet(iso, turno) : null);
@@ -1498,8 +1494,6 @@ window.Piso = (() => {
     return out;
   }
   // Nome curto para gráficos: primeiro e último nome (sem "da", "de", "dos"…). O nome completo fica nas tabelas.
-  const shortName = n => { const t = String(n || '').trim().split(/\s+/).filter(w => !/^(d[aeo]s?|e)$/i.test(w)); return t.length > 2 ? `${t[0]} ${t[t.length - 1]}` : t.join(' '); };
-  const countBy = (list, get) => { const m = new Map(); list.forEach(x => { const k = get(x); if (k) m.set(k, (m.get(k) || 0) + 1); }); return [...m.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'pt-BR', { numeric: true })); };
   const top10 = arr => { const h = arr.slice(0, 10), r = arr.slice(10).reduce((s, [, n]) => s + n, 0); return r ? [...h, ['Outros', r]] : h; };
 
   function drawAnalise() {
@@ -1871,8 +1865,8 @@ window.Piso = (() => {
   // O modo registro fica guardado no aparelho até o líder sair com a senha: se fecharem o app (ou saírem da tela cheia
   // com F11 e fecharem), ao abrir de novo ele volta direto no modo registro, em tela cheia.
   const KIOSK_LS = 'hub.kiosk';
-  const kioskSaved = () => { try { return JSON.parse(localStorage.getItem(KIOSK_LS) || 'null'); } catch (e) { return null; } };
-  const kioskKeep = v => { try { if (v) localStorage.setItem(KIOSK_LS, JSON.stringify(v)); else localStorage.removeItem(KIOSK_LS); } catch (e) { /* sem armazenamento */ } };
+  const kioskSaved = () => U.readJson(KIOSK_LS, null);
+  const kioskKeep = v => (v ? U.writeJson(KIOSK_LS, v) : U.removeKey(KIOSK_LS));
   // Tela cheia da janela (no computador pelo processo principal, que funciona mesmo sem clique; no celular, pelo navegador).
   function fullscreen(on) {
     const a = api();

@@ -5,7 +5,7 @@ window.HseLanc = (() => {
   const H = window.Charts;
   const esc = H.esc;
   const B = () => window.Base;
-  const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  const MONTHS = window.Util.MESES;
   const STATUS = ['', 'Realizado', 'Pendente'];
   const isDone = s => /realizad|ok|conclu/i.test(s || '');
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -53,7 +53,7 @@ window.HseLanc = (() => {
     const h = st.draft, meta = B().hseMeta(month);
     const count = { people: h.people.length, checklists: h.checklists.length, gin: h.ginastica.length, dds: h.dds.rows.length, links: h.links.length };
     return `<header class="lc-mh"><div><h2>HSE · ${monthName(month)}</h2><p>Colaboradores, checklists, ginástica laboral, DDS e links do mês. O HSE é lançado por mês (o dia escolhido ao lado define o mês).</p></div>
-        <div class="lc-last">${meta ? `Último lançamento<br><b>${esc(meta.user)}</b> · ${esc(new Date(meta.at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}` : 'Nada lançado neste mês'}
+        <div class="lc-last">${meta ? `Último lançamento<br><b>${esc(meta.user)}</b> · ${esc(new Date(meta.at).toLocaleString('pt-BR', { timeZone: window.Util.TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}` : 'Nada lançado neste mês'}
         ${ro ? '' : `<br><button class="tool hs-copy" data-hs-act="copy" title="Traz colaboradores, checklists, turnos e links do mês anterior, sem os status">Copiar de ${monthName(prevMonth(month)).toLowerCase()}</button>`}</div></header>
       <div class="hs-tabs">${TABS.map(([k, l]) => `<button class="${st.tab === k ? 'on' : ''}" data-hs-tab="${k}">${l}<span>${count[k]}</span></button>`).join('')}</div>
       <div class="hs-body ${ro ? 'ro' : ''}">${({ people: peopleHtml, checklists: checkHtml, gin: ginHtml, dds: ddsHtml, links: linksHtml })[st.tab](h, ro)}</div>`;

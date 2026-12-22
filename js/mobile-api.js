@@ -12,7 +12,8 @@
   spx.setFetch(spx.capacitorFetch(CapacitorHttp));
   const DATA = 'DATA';
   const AUDIT_DIR = 'audit';
-  const SHIFTS = ['AM', 'PM1', 'PM2'];
+  const { TURNOS } = window.Util;
+  const SC = window.SheetsCore;   // acesso ao Google Sheets, o mesmo código do computador (js/sheets-core.js)
 
   // ---------- Configuração ----------
   const getPref = async (key, fallback) => {
@@ -22,12 +23,7 @@
   };
   const setPref = (key, v) => Preferences.set({ key, value: JSON.stringify(v) });
 
-  function spreadsheetId(input) {
-    const s = String(input || '').trim();
-    const m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-    if (m) return m[1];
-    return /^[a-zA-Z0-9-_]{20,}$/.test(s) ? s : '';
-  }
+  const spreadsheetId = SC.spreadsheetId;
 
   async function publicConfig() {
     const cfg = await getPref('config', {});
@@ -44,10 +40,7 @@
 
   // ---------- Login Google (authorization code + PKCE, client OAuth Android) ----------
   // O navegador (Custom Tab) volta para o app pelo esquema reverso do client id, registrado no AndroidManifest.
-  const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-  const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
-  const SCOPES = 'https://www.googleapis.com/auth/spreadsheets openid email';
+  const { AUTH_URL, TOKEN_URL, REVOKE_URL, SCOPES } = SC.OAUTH;
   const AUTH_KEY = 'hub_google_auth';       // { refreshToken, email } no Keystore (SecureStorage)
   const PENDING_KEY = 'hub_google_pending'; // { verifier, state } enquanto o login está no navegador
   const clientId = () => (window.GOOGLE_OAUTH && window.GOOGLE_OAUTH.androidClientId) || '';
@@ -154,201 +147,20 @@
     return tokenCache.token;
   }
 
-  // Cota do Google excedida (429) ou instabilidade (500/502/503): tenta de novo até 3 vezes, esperando 1 s, 2 s e 4 s
-  // (mais um pouco de acaso, para os aparelhos não tentarem todos juntos).
-  // Rede lenta ou que cai no meio: cada tentativa tem limite de tempo (a leitura da resposta também conta) e, se
-  // esgotar ou a conexão cair, tenta de novo até 2 vezes. Sem isso o app podia ficar carregando para sempre.
-  const NET_TIMEOUT_MS = 45000;
-  async function httpFetch(url, opts, timeoutMs = NET_TIMEOUT_MS) {
-    for (let k = 0; ; k++) {
-      const ctrl = window.AbortController ? new AbortController() : null;
-      let timer, timedOut = false;
-      const limit = new Promise((_, rej) => { timer = setTimeout(() => { timedOut = true; if (ctrl) ctrl.abort(); rej(new Error('timeout')); }, timeoutMs); });
-      try {
-        const res = await Promise.race([(async () => {
-          const r = await fetch(url, { ...opts, ...(ctrl ? { signal: ctrl.signal } : {}) });
-          return { status: r.status, ok: r.ok, text: await r.text() };
-        })(), limit]);
-        clearTimeout(timer);
-        if (![429, 500, 502, 503].includes(res.status) || k >= 3) {
-          return { ok: res.ok, status: res.status, json: async () => JSON.parse(res.text), text: async () => res.text };
-        }
-      } catch (e) {
-        clearTimeout(timer);
-        if (k >= 2) throw new Error(timedOut ? 'O Google demorou demais para responder (internet lenta). Tente de novo.' : 'Sem conexão com o Google. Verifique a internet do aparelho.');
-      }
-      await new Promise(r => setTimeout(r, 1000 * 2 ** k + Math.random() * 1000));
-    }
-  }
-
-  async function sheetsGet(url, token, timeoutMs) {
-    const res = await httpFetch(url, { headers: { Authorization: 'Bearer ' + token } }, timeoutMs);
-    const body = await res.json().catch(() => ({}));
-    if (res.ok) return body;
-    const msg = (body.error && body.error.message) || '';
-    if (res.status === 401) throw new Error('O login do Google expirou. Entre de novo em ⚙ Conectar planilhas.');
-    if (res.status === 403) {
-      if (/has not been used|is disabled/i.test(msg)) throw new Error('A "Google Sheets API" não está ativada no projeto do Google Cloud do app.');
-      throw new Error(`Sem permissão. Peça para compartilharem a planilha com a sua conta (${(await authState()).email || 'conta Google conectada'}).`);
-    }
-    if (res.status === 429) throw new Error('O Google limitou as consultas agora (muitos acessos ao mesmo tempo). Tente de novo em 1 minuto.');
-  if (res.status === 404) throw new Error('Planilha não encontrada. Confira o link da planilha.');
-    throw new Error('Erro da API do Google: ' + (msg || res.status));
-  }
-
-  async function fetchSheets(wanted, override) {
+  // ---------- Google Sheets (js/sheets-core.js): só o transporte é do celular ----------
+  const sheets = SC.create({
+    fetch: (url, init) => fetch(url, init),
+    getToken: () => getValidAccessToken(),
+    email: async () => (await authState()).email,
+    where: 'do aparelho',
+  });
+  const httpFetch = sheets.httpFetch;   // também usado no login (postForm)
+  const fetchSheets = async (wanted, override) => {
     const cfg = await getPref('config', {});
-    const id = spreadsheetId(override && override.spreadsheetUrl != null ? override.spreadsheetUrl : cfg.spreadsheetUrl);
-    if (!id) throw new Error('Informe o link da planilha.');
-    const token = await getValidAccessToken();
-    const base = `https://sheets.googleapis.com/v4/spreadsheets/${id}`;
-    const meta = await sheetsGet(`${base}?fields=properties.title,sheets.properties.title`, token);
-    const existing = (meta.sheets || []).map(s => s.properties.title);
-    const names = wanted && wanted.length ? existing.filter(n => wanted.includes(n)) : existing;
-    const out = { spreadsheet: meta.properties.title, updatedAt: new Date().toISOString(), sheets: {},
-                  missingSheets: (wanted || []).filter(n => !existing.includes(n)) };
-    if (!names.length) return out;
-    const qs = names.map(n => 'ranges=' + encodeURIComponent(`'${n.replace(/'/g, "''")}'`)).join('&');
-    const data = await sheetsGet(`${base}/values:batchGet?${qs}&valueRenderOption=FORMATTED_VALUE&majorDimension=ROWS`, token);
-    (data.valueRanges || []).forEach((vr, i) => { out.sheets[names[i]] = vr.values || []; });
-    return out;
-  }
+    return sheets.fetchSheets(spreadsheetId(override && override.spreadsheetUrl != null ? override.spreadsheetUrl : cfg.spreadsheetUrl), wanted);
+  };
+  const { baseEnsure, baseCreate, baseRead, baseReadAll, baseReadTab, baseAppend, centralEnsure, centralRead, centralAppend } = sheets;
 
-  // ---------- Planilha-base compartilhada ----------
-  const BASE_TABS = {
-    Reports: ['Data', 'Report', 'Usuário', 'Gravado em', 'Aparelho', 'Campos alterados', 'Alterações (JSON)'],
-    // Audit: só o resumo calculado de cada importação (sem as linhas do CSV).
-    Audit: ['Data', 'Turno', 'Arquivo', 'Status', 'Usuário', 'Gravado em', 'Import ID', 'ATs', 'Pedidos', 'Missing', '% Missing',
-      'Missorted', 'ATs com missing', 'Tempo médio (min)', 'ATs acima da meta', 'Início', 'Fim', 'Operadores', 'Resumo (JSON 1)', 'Resumo (JSON 2)', 'Resumo (JSON 3)'],
-    // Parcel: resultado do rastreio de cada dia (um salvamento por linha; vale o mais recente do dia).
-    Parcel: ['Data', 'Status', 'Usuário', 'Gravado em', 'Aparelho', 'Pacotes', 'Com AT', 'Sem AT', 'Avarias', 'Outro XPT', 'Operadores', 'Resultado (JSON 1)', 'Resultado (JSON 2)', 'Resultado (JSON 3)', 'Resultado (JSON 4)', 'Resultado (JSON 5)'],
-    // Mapa de piso: quem está em cada função, por dia e turno (com as mudanças durante o turno). Vale o salvamento mais recente.
-    MapaPiso: ['Data', 'Turno', 'Status', 'Usuário', 'Gravado em', 'Aparelho', 'Mudanças', 'Pessoas', 'Mapa (JSON 1)', 'Mapa (JSON 2)', 'Mapa (JSON 3)', 'Mapa (JSON 4)', 'Mapa (JSON 5)'],
-    // Erros de piso (sorting / etiquetagem) registrados durante a operação, com os responsáveis. Vale a linha mais recente de cada ID.
-    ErrosPiso: ['ID', 'Data', 'Turno', 'Tipo', 'Código', 'Rota / letra', 'Horário', 'Responsáveis', 'Status', 'Usuário', 'Gravado em', 'Aparelho', 'Detalhe (JSON)', 'Categoria', 'Operador SPX (recebedor)', 'Etiquetador', 'Observação'],
-    // Recebimento por hora (painel de produtividade do SPX) e a meta do turno. Vale o salvamento mais recente do dia/turno.
-    RecebimentoHora: ['Data', 'Turno', 'Status', 'Usuário', 'Gravado em', 'Aparelho', 'Início', 'A receber', 'Recebido', 'Ritmo (pac/h)', 'Previsão de término', 'Operadores', 'Resultado (JSON 1)', 'Resultado (JSON 2)'],
-    // Avarias: cada ocorrência (BR, origem, tipo, setor, quem recebeu no hub) e a tratativa. Vale a linha mais recente de cada ID.
-    // Registro de erros e alertas do app (falhas, lentidão), enviado de tempos em tempos por cada aparelho.
-    Logs: ['Quando', 'Nível', 'Tipo', 'Mensagem', 'Duração (ms)', 'Tela', 'Usuário', 'Versão', 'Aparelho', 'Vezes', 'Detalhe'],
-    // Validação das rotas noshow do Audit de gestão: confirmado ou erro (não conta como noshow). Vale a mais recente de cada AT.
-    NoShow: ['Data', 'Turno', 'AT', 'Validação', 'Observação', 'Usuário', 'Gravado em'],
-    // Indicadores do dia (o que antes vinha das planilhas mensais): uma linha por dia e indicador; vale a mais recente.
-    Indicadores: ['Data', 'Indicador', 'Valor', 'Status', 'Usuário', 'Gravado em', 'Origem'],
-    // HSE do mês (pessoas, checklists, ginástica, DDS e links), em JSON; vale o salvamento mais recente do mês.
-    HSE: ['Mês', 'Status', 'Usuário', 'Gravado em', 'Origem', 'HSE (JSON 1)', 'HSE (JSON 2)', 'HSE (JSON 3)'],
-    Avarias: ['ID', 'Data', 'BR', 'Origem', 'Tipo', 'Setor', 'Observação', 'Responsável (recebeu no hub)', 'Recebido em', 'Tratativa', 'Ação tomada', 'Evidência', 'Status', 'Usuário', 'Gravado em', 'Aparelho', 'Detalhe (JSON)'],
-    // Reuniões: apresentações montadas na tela Reuniões (indicadores e período padrão). Vale a linha mais recente de cada ID.
-    Reunioes: ['ID', 'Nome', 'Status', 'Usuário', 'Gravado em', 'Configuração (JSON 1)', 'Configuração (JSON 2)'],
-  };
-  // ---------- Planilha Central (multi-hub): usuários, hubs e arquivos de dados de cada hub ----------
-  // Só cadastro: os dados da operação ficam na planilha de cada hub. Vale a linha mais recente de cada chave
-  // (Usuarios: e-mail · Hubs: ID · Arquivos: hub + ano). Leitura para todos; gravação só para os admins (compartilhamento).
-  const CENTRAL_TABS = {
-    Usuarios: ['E-mail', 'Nome', 'Papel', 'Hubs', 'Status', 'Atualizado por', 'Atualizado em'],
-    Hubs: ['ID', 'Nome', 'Cidade', 'Status', 'Atualizado por', 'Atualizado em', 'Configuração (JSON)'],
-    Arquivos: ['Hub', 'Ano', 'Planilha de dados', 'Status', 'Atualizado por', 'Atualizado em'],
-  };
-  // Planilhas atuais (planilha-base antiga e planilhas mensais): o app só LÊ. Qualquer gravação nelas é recusada aqui.
-  const READ_ONLY_SHEETS = new Set(['10e4zgv7kzpx8L4Gbx1TJUgmnBr3-ccSm_ty_JXvByIU', '1NkE0vyBZBztc6BnEppSfGD40nN-JTsQdfMHfPvfsCac', '1bS4L0tZ1UmbFN27RDyCaTRvvfrQsLaqDtdytbf9VzuU', '1lzYnReuKdwJ107eB7F9zNOWtOPZrNBrscuLFrZZCs7k', '1hsO3OzMM8v4xWIO_CRwTRQ0y6EG1ZWzchxR-guFKJQU', '1HZ67FxxF3OBIY45PiCy64lk79Gsh8RmsQ_wI1F0hNQU', '1R5iGLhMuze9sLy6yqtUgFWTnxpTnGcZy-CmCo9xDvjc', '1CnMff3cP7xQQpyxvGcXZrKSrgmm1IwLagi-LDG4s_gg']);
-  const writable = id => { if (READ_ONLY_SHEETS.has(String(id))) throw new Error('Esta planilha é só leitura no app (dados atuais).'); return id; };
-  const q = tab => encodeURIComponent(`'${tab}'`);
-  const baseUrl = id => {
-    if (!/^[a-zA-Z0-9-_]{20,}$/.test(String(id || ''))) throw new Error('Link da planilha-base inválido.');
-    return `https://sheets.googleapis.com/v4/spreadsheets/${id}`;
-  };
-  async function sheetsSend(method, url, token, body) {
-    const res = await httpFetch(url, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const out = await res.json().catch(() => ({}));
-    if (res.ok) return out;
-    if (res.status === 403) throw new Error(`Sem permissão para gravar. Peça para compartilharem a planilha-base como EDITOR com a sua conta (${(await authState()).email || 'conta Google conectada'}).`);
-    if (res.status === 429) throw new Error('O Google limitou as gravações agora (muitos acessos ao mesmo tempo). O app tenta de novo sozinho.');
-    if (res.status === 404) throw new Error('Planilha-base não encontrada. Confira BASE_SHEET_URL em js/config.js.');
-    throw new Error('Erro ao gravar na planilha-base: ' + ((out.error && out.error.message) || res.status));
-  }
-  async function ensureTabs(id, TABS) {
-    writable(id);
-    const token = await getValidAccessToken();
-    const base = baseUrl(id);
-    const meta = await sheetsGet(`${base}?fields=properties.title,sheets.properties.title`, token);
-    const have = (meta.sheets || []).map(x => x.properties.title);
-    const missing = Object.keys(TABS).filter(t => !have.includes(t));
-    if (missing.length) {
-      await sheetsSend('POST', `${base}:batchUpdate`, token, { requests: missing.map(title => ({ addSheet: { properties: { title, gridProperties: { frozenRowCount: 1 } } } })) });
-      for (const t of missing) await sheetsSend('PUT', `${base}/values/${q(t)}!A1?valueInputOption=RAW`, token, { values: [TABS[t]] });
-    }
-    // Guias que já existiam: atualiza o cabeçalho quando o app ganhou colunas novas (ex.: ErrosPiso).
-    const old = Object.keys(TABS).filter(t => have.includes(t));
-    if (old.length) {
-      const heads = await sheetsGet(`${base}/values:batchGet?${old.map(t => `ranges=${q(t)}!1:1`).join('&')}`, token);
-      for (const [k, t] of old.entries()) {
-        const cur = ((((heads.valueRanges || [])[k] || {}).values || [])[0] || []).map(String);
-        if (cur.join('|') !== TABS[t].join('|')) await sheetsSend('PUT', `${base}/values/${q(t)}!A1?valueInputOption=RAW`, token, { values: [TABS[t]] });
-      }
-    }
-    return { title: meta.properties.title, created: missing };
-  }
-  const baseEnsure = id => ensureTabs(id, BASE_TABS);
-  // Cria uma planilha de dados nova (no Drive de quem pediu), já com todas as guias do app e os cabeçalhos.
-  async function baseCreate(title) {
-    const t = String(title || '').trim().slice(0, 200);
-    if (!t) throw new Error('Informe o nome da planilha.');
-    const token = await getValidAccessToken();
-    const tabs = Object.keys(BASE_TABS);
-    const out = await sheetsSend('POST', 'https://sheets.googleapis.com/v4/spreadsheets', token, {
-      properties: { title: t, locale: 'pt_BR', timeZone: 'America/Sao_Paulo' },
-      sheets: tabs.map(title => ({ properties: { title, gridProperties: { frozenRowCount: 1 } } })),
-    });
-    await sheetsSend('POST', `${baseUrl(out.spreadsheetId)}/values:batchUpdate`, token, {
-      valueInputOption: 'RAW', data: tabs.map(tab => ({ range: `'${tab}'!A1`, values: [BASE_TABS[tab]] })),
-    });
-    return { id: out.spreadsheetId, url: out.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${out.spreadsheetId}/edit`, title: t };
-  }
-  const centralEnsure = id => ensureTabs(id, CENTRAL_TABS);
-  async function centralRead(id) {
-    const token = await getValidAccessToken();
-    const tabs = Object.keys(CENTRAL_TABS);
-    const data = await sheetsGet(`${baseUrl(id)}/values:batchGet?${tabs.map(t => `ranges=${q(t)}!A2:Z`).join('&')}&valueRenderOption=UNFORMATTED_VALUE`, token);
-    return Object.fromEntries(tabs.map((t, k) => [t, ((data.valueRanges || [])[k] || {}).values || []]));
-  }
-  async function centralAppend(id, tab, rows) {
-    writable(id);
-    if (!CENTRAL_TABS[tab]) throw new Error('Guia inválida.');
-    if (!Array.isArray(rows) || !rows.length) return true;
-    const token = await getValidAccessToken();
-    await sheetsSend('POST', `${baseUrl(id)}/values/${q(tab)}!A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, token, { values: rows });
-    return true;
-  }
-  async function baseReadTab(id, tab) {
-    if (!BASE_TABS[tab]) throw new Error('Guia inválida.');
-    const token = await getValidAccessToken();
-    const data = await sheetsGet(`${baseUrl(id)}/values/${q(tab)}!A2:Z?valueRenderOption=UNFORMATTED_VALUE`, token);
-    return (data.values || []).slice(-2000);
-  }
-  async function baseReadAll(id) {
-    const token = await getValidAccessToken();
-    const meta = await sheetsGet(`${baseUrl(id)}?fields=properties.title,sheets.properties.title`, token);
-    const tabs = (meta.sheets || []).map(x => x.properties.title).filter(t => BASE_TABS[t]);
-    if (!tabs.length) return { title: meta.properties.title, tabs: {} };
-    const data = await sheetsGet(`${baseUrl(id)}/values:batchGet?${tabs.map(t => `ranges=${q(t)}!A2:ZZ`).join('&')}&valueRenderOption=UNFORMATTED_VALUE`, token, 120000);
-    return { title: meta.properties.title, tabs: Object.fromEntries(tabs.map((t, k) => [t, ((data.valueRanges || [])[k] || {}).values || []])) };
-  }
-  async function baseRead(id) {
-    const token = await getValidAccessToken();
-    const data = await sheetsGet(`${baseUrl(id)}/values:batchGet?ranges=${q('Reports')}!A2:G&ranges=${q('Audit')}!A2:U&ranges=${q('Parcel')}!A2:P&ranges=${q('MapaPiso')}!A2:M&ranges=${q('ErrosPiso')}!A2:M&ranges=${q('RecebimentoHora')}!A2:N&ranges=${q('Avarias')}!A2:Q&ranges=${q('Indicadores')}!A2:G&ranges=${q('HSE')}!A2:H&ranges=${q('NoShow')}!A2:G&ranges=${q('Reunioes')}!A2:G&valueRenderOption=UNFORMATTED_VALUE`, token, 120000);
-    const [rep, aud, par, mapa, err, rh, av, ind, hse, ns, reu] = data.valueRanges || [];
-    return { reports: (rep && rep.values) || [], audit: (aud && aud.values) || [], parcel: (par && par.values) || [],
-      mapa: (mapa && mapa.values) || [], erros: (err && err.values) || [], receb: (rh && rh.values) || [], avarias: (av && av.values) || [],
-      indicadores: (ind && ind.values) || [], hse: (hse && hse.values) || [], noshow: (ns && ns.values) || [], reunioes: (reu && reu.values) || [] };
-  }
-  async function baseAppend(id, tab, rows) {
-    writable(id);
-    if (!BASE_TABS[tab]) throw new Error('Guia inválida.');
-    if (!Array.isArray(rows) || !rows.length) return true;
-    const token = await getValidAccessToken();
-    await sheetsSend('POST', `${baseUrl(id)}/values/${q(tab)}!A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, token, { values: rows });
-    return true;
-  }
   async function reportsListLocal() {
     const out = {};
     let files = [];
@@ -363,7 +175,7 @@
 
   // ---------- Relatórios Audit (arquivos na área privada do app) ----------
   const auditPath = (date, shift) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !SHIFTS.includes(shift)) throw new Error('Dia ou turno inválido.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !TURNOS.includes(shift)) throw new Error('Dia ou turno inválido.');
     return `${AUDIT_DIR}/${date}_${shift}.json`;
   };
   async function auditList() {

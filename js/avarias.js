@@ -9,7 +9,8 @@ window.Avarias = (() => {
   const H = window.Charts;
   const esc = H.esc;
   const PC = window.ParcelCore;
-  const TZ = 'America/Sao_Paulo';
+  const U = window.Util;
+  const { TZ, todayIso, brDate, brShort, shortName, countBy } = U;
   const ORIGENS = ['Hub', 'XPT', 'SOC'];
   const TIPOS = ['Líquida', 'Cortante', 'Outra'];
   const SETORES = ['Recebimento', 'Triagem', 'Staging', 'Expedição', 'Doca', 'Carregamento', 'Qualidade', 'Outro'];
@@ -22,11 +23,7 @@ window.Avarias = (() => {
   const canSpx = () => !!(api() && api().parcelTrack);
   const cfg = () => (window.APP_CONFIG && window.APP_CONFIG.PARCEL) || {};
   const LSK = 'hub.avarias';
-  const ls = (() => { try { return JSON.parse(localStorage.getItem(LSK)) || {}; } catch (e) { return {}; } })();
-  const lsSave = () => { try { localStorage.setItem(LSK, JSON.stringify(ls)); } catch (e) { /* sem armazenamento */ } };
-  const todayIso = () => new Date().toLocaleDateString('sv-SE', { timeZone: TZ });
-  const brDate = iso => (iso ? iso.split('-').reverse().join('/') : '');
-  const brShort = iso => (iso ? iso.split('-').reverse().slice(0, 2).join('/') : '');
+  const { data: ls, save: lsSave } = U.screenPrefs(LSK);
   const dmhOf = ts => new Date(ts * 1000).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(',', '');
   const normBr = v => String(v || '').trim().toUpperCase();
   const dash = '<span class="muted">—</span>';
@@ -41,7 +38,7 @@ window.Avarias = (() => {
   const view = () => (['reg', 'hist', 'dash'].includes(ls.view) ? ls.view : 'reg');
   const subTabs = () => `<div class="pc-tabs" role="tablist">${[['reg', 'Registrar avaria'], ['hist', 'Histórico'], ['dash', 'Dashboard']].map(([k, l]) =>
     `<button role="tab" aria-selected="${k === view()}" class="${k === view() ? 'active' : ''}" data-av-view="${k}">${l}</button>`).join('')}</div>`;
-  const opts = (list, cur, all = '') => (all ? `<option value="">${all}</option>` : '') + list.map(v => `<option ${cur === v ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  const opts = U.options;
   const list = () => (baseOn() ? B().avariaList() : []);
   const inRange = () => { const rg = ui.range(); return list().filter(a => a.date >= rg.from && a.date <= rg.to); };
   // O responsável só é consultado quando a origem da avaria é o Hub (XPT e SOC não têm responsável no hub).
@@ -293,23 +290,12 @@ window.Avarias = (() => {
     drawHist();
   }
   function exportCsv() {
-    const cell = v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
     const head = ['BR', 'Data', 'Responsável (recebeu no hub ou enviou avariado)', 'Recebido / enviado em', 'Origem', 'Tipo', 'Setor', 'Observação', 'Tratativa', 'Ação tomada', 'Evidência', 'Registrado por', 'Registrado em'];
     const rows = histFilter().map(a => [a.br, brDate(a.date), a.resp, a.recebidoEm, a.origem, a.tipo, a.setor, a.obs, a.trat, a.acao, a.evid, a.user, a.at ? new Date(a.at).toLocaleString('pt-BR', { timeZone: TZ }) : '']);
-    const text = '﻿' + [head, ...rows].map(l => l.map(cell).join(';')).join('\r\n');
-    // No celular não existe download por link: o app grava o arquivo e abre o "Compartilhar".
-    if (api() && api().saveFile) return api().saveFile(`avarias-${todayIso()}.csv`, text).catch(err => ui.toast('Não foi possível exportar: ' + (err.message || err), true));
-    const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
-    const el = document.createElement('a');
-    el.href = URL.createObjectURL(blob);
-    el.download = `avarias-${todayIso()}.csv`;
-    document.body.appendChild(el); el.click(); el.remove();
-    setTimeout(() => URL.revokeObjectURL(el.href), 2000);
+    return U.download(`avarias-${todayIso()}.csv`, U.csv([head, ...rows]), err => ui.toast('Não foi possível exportar: ' + (err.message || err), true));
   }
 
   // ---------- Dashboard ----------
-  const countBy = (arr, get) => { const m = new Map(); arr.forEach(x => { const k = get(x); if (k) m.set(k, (m.get(k) || 0) + 1); }); return [...m.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'pt-BR')); };
-  const shortName = n => { const t = String(n || '').trim().split(/\s+/).filter(w => !/^(d[aeo]s?|e)$/i.test(w)); return t.length > 2 ? `${t[0]} ${t[t.length - 1]}` : t.join(' '); };
   function drawDash() {
     const fl = ls.df || {};
     const all = inRange();

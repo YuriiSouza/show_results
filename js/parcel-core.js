@@ -2,9 +2,10 @@
 // chegada / missing / AT / motorista a partir do JSON de rastreio do SPX.
 // Roda no app (window.ParcelCore) e no Node (testes em test/).
 const ParcelCore = (() => {
-  // tzOffsetMin: fuso do hub em minutos (Brasília = -180), usado para achar o dia do missing.
+  const U = (typeof window !== 'undefined' && window.Util) || require('./util.js'); // no Node (testes) vem do require
+  // tzOffsetMin: fuso do hub em minutos (Brasília = -180, de Util.TZ_OFFSET_H), usado para achar o dia do missing.
   // atFromHour: a AT vale a partir desta hora do dia ANTERIOR ao missing (21 = 21:00 da véspera).
-  const DEFAULTS = { stationName: 'LM Hub_GO_Anápolis', stationId: 9657, driverWindowSec: 30 * 60, tzOffsetMin: -180, atFromHour: 21 };
+  const DEFAULTS = { stationName: 'LM Hub_GO_Anápolis', stationId: 9657, driverWindowSec: 30 * 60, tzOffsetMin: U.TZ_OFFSET_H * 60, atFromHour: 21 };
   // Avaria: só vale quando algum evento traz "Avaria de Produto" ou "Avaria Externa – SOC/LH/XPT" (com ou sem "/Driver" no fim).
   // Outros textos com a palavra "avaria" não contam.
   const DAMAGE_RE = /avaria\s+de\s+produto|avaria\s+externa\s*[–—-]\s*soc\s*\/\s*lh\s*\/\s*xpt/i;

@@ -7,9 +7,10 @@ window.Audit = (() => {
   const H = window.Charts;
   const f = H.fmt;
   const esc = H.esc;
+  const U = (typeof window !== 'undefined' && window.Util) || require('./util.js'); // no Node (testes) vem do require
   const HT = k => window.Help.tip(k);
   const api = window.hubApi || null;
-  const SHIFTS = ['AM', 'PM1', 'PM2'];
+  const SHIFTS = U.TURNOS;
   const SHIFT_COLOR = { AM: 2, PM1: 1, PM2: 3 };
   const REQUIRED = ['AT/TO', 'Corridor/Cage', 'Total Initial Orders Inside AT/TO', 'Missing Orders', 'Missorted Orders'];
 
@@ -20,8 +21,8 @@ window.Audit = (() => {
 
   // ---------- Armazenamento (app: pasta do usuário; navegador: localStorage) ----------
   const LS_KEY = 'hub.audit';
-  const lsRead = () => { try { return JSON.parse(localStorage.getItem(LS_KEY) || '[]'); } catch (e) { return []; } };
-  const lsWrite = all => { try { localStorage.setItem(LS_KEY, JSON.stringify(all)); } catch (e) { /* sem espaço */ } };
+  const lsRead = () => U.readJson(LS_KEY, []) || [];
+  const lsWrite = all => U.writeJson(LS_KEY, all);
   // Planilha-base compartilhada (js/base.js) quando disponível; senão, só neste aparelho.
   const shared = () => window.Base && window.Base.enabled();
   const store = {
@@ -97,10 +98,10 @@ window.Audit = (() => {
   const period = () => (ui && ui.range ? ui.range() : { from: '0000-00-00', to: '9999-12-31' });
   const inRange = (r, p) => r.date >= p.from && r.date <= p.to;
   const periodReports = (p = period()) => st.reports.filter(r => inRange(r, p));
-  const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  const { addDays } = U;
   const spanDays = p => Math.round((new Date(p.to + 'T12:00:00') - new Date(p.from + 'T12:00:00')) / 86400000) + 1;
   const periodLabel = p => (p.from === p.to ? fmtDay(p.from) : `${fmtDay(p.from)} a ${fmtDay(p.to)}`);
-  const fmtDay = d => d ? d.split('-').reverse().join('/') : '';
+  const fmtDay = U.brDate;
   const hhmm = d => d ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—';
   const ratio = (a, b) => (b ? a / b : null);
   const TMAX = () => (ui && ui.meta.tempoConferenciaMin) || 6;

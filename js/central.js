@@ -20,15 +20,13 @@ window.Central = (() => {
   const MANAGERS = ['Admin', 'Gerente', 'Site líder', 'Líder'];
   const LEVEL = { Admin: 6, Gerente: 5, 'Site líder': 4, 'Líder': 3, Qualidade: 2, Analista: 1 };
 
-  const ls = {
-    get(k, d) { try { const v = localStorage.getItem('hub.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem('hub.' + k, JSON.stringify(v)); } catch (e) { /* sem espaço */ } },
-  };
+  const U = window.Util;
+  const ls = U.prefs();
   const s = x => (x == null ? '' : String(x)).trim();
   const lower = x => s(x).toLowerCase();
   const nowIso = () => new Date().toISOString();
-  const year = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }).slice(0, 4);
-  const clean = err => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const year = () => U.todayIso().slice(0, 4);
+  const clean = U.cleanErr;
 
   let users = new Map(), hubs = new Map(), files = new Map();
   let email = '', state = 'off', error = '', loadedAt = 0;

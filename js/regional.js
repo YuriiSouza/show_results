@@ -12,12 +12,8 @@ window.Regional = (() => {
   const B = () => window.Base;
   const api = () => window.hubApi || null;
   const $ = id => document.getElementById(id);
-  const clean = err => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
-  const brDate = iso => (iso ? iso.split('-').reverse().join('/') : '');
-  const ls = {
-    get(k, d) { try { const v = localStorage.getItem('hub.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem('hub.' + k, JSON.stringify(v)); } catch (e) { /* sem espaço */ } },
-  };
+  const { cleanErr: clean, brDate } = window.Util;
+  const ls = window.Util.prefs();
 
   // ---------- Formatação ----------
   const fmtv = (v, type) => (v == null ? '—' : type === 'pct' ? f.pct(v, 2) : type === 'dur' ? R.fmtDur(v) : type === 'clock' ? R.fmtClock(v)

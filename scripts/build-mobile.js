@@ -25,7 +25,10 @@ html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/,
   `connect-src 'self' capacitor: https://localhost https://oauth2.googleapis.com https://sheets.googleapis.com https://www.googleapis.com https://api.github.com; object-src 'none'; base-uri 'none'">`);
 html = html.replace('width=device-width, initial-scale=1', 'width=device-width, initial-scale=1, viewport-fit=cover');
 // A ponte com o Google (window.hubApi) precisa existir ANTES dos módulos que a usam (base, audit, reports, app...).
-html = html.replace('<script src="js/config.js"></script>', '<script src="js/config.js"></script>\n  <script src="js/oauth-config.js"></script>\n  <script src="js/parcel-spx.js"></script>\n  <script src="js/mobile-api.js"></script>');
+// Vai logo depois de js/util.js, que a ponte usa (TURNOS); js/sheets-core.js é o acesso ao Sheets comum ao computador.
+const ANCHOR = '<script src="js/util.js"></script>';
+if (!html.includes(ANCHOR)) throw new Error('index.html sem ' + ANCHOR + ': a ponte do celular não seria carregada.');
+html = html.replace(ANCHOR, ANCHOR + '\n  <script src="js/oauth-config.js"></script>\n  <script src="js/parcel-spx.js"></script>\n  <script src="js/sheets-core.js"></script>\n  <script src="js/mobile-api.js"></script>');
 fs.writeFileSync(path.join(out, 'index.html'), html);
 
 let androidClientId = '';

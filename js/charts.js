@@ -142,10 +142,10 @@ window.Charts = (() => {
     return `<table><thead>${head}</thead><tbody>${rows}</tbody></table>`;
   }
 
-  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const esc = window.Util.escHtml;
 
   // Rótulo de eixo para um dia: ["dd/mm", "ddd"] (duas linhas no eixo). Aceita "dd/mm/aaaa" ou "aaaa-mm-dd".
-  const WEEK = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const WEEK = window.Util.DIAS_SEMANA;
   function dayLabel(date) {
     const [d, m, y] = date.includes('-') ? date.split('-').reverse().map(Number) : date.split('/').map(Number);
     const p = n => String(n).padStart(2, '0');
