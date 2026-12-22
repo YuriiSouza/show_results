@@ -8,11 +8,14 @@
 window.AppLog = (() => {
   const api = window.hubApi || null;
   const C = window.APP_CONFIG || {};
+  // Limite de "lento" de cada OPERAÇÃO na tela (atualizar tudo, abrir uma tela, ler a Central/planilha do hub), por tipo.
+  // As chamadas isoladas ao Google têm o seu próprio limite (SLOW_MS em electron/main.js), por canal.
   const SLOW = { refresh: 12000, render: 1500, central: 6000, base: 6000, ...(C.LOG_SLOW_MS || {}) };
   const LSQ = 'hub.logq', MAXQ = 300, recent = [];
-  const lsGet = () => { try { return JSON.parse(localStorage.getItem(LSQ) || '[]'); } catch (e) { return []; } };
-  const lsSet = q => { try { localStorage.setItem(LSQ, JSON.stringify(q.slice(-MAXQ))); } catch (e) { /* sem espaço */ } };
-  const tela = () => { try { return localStorage.getItem('hub.tab') || ''; } catch (e) { return ''; } };
+  const U = window.Util;
+  const lsGet = () => U.readJson(LSQ, []) || [];
+  const lsSet = q => U.writeJson(LSQ, q.slice(-MAXQ));
+  const tela = () => U.readText('hub.tab', '');
   let busy = false;
 
   function add(level, tipo, msg, ms = null, detail = '') {

@@ -83,22 +83,21 @@ window.Reports = (() => {
   function recebHora(iso, turno) {
     const B = window.Base;
     if (!B || !B.enabled || !B.enabled() || !B.recebGet) return null;
-    const [y, mo, dd] = iso.split('-').map(Number);
-    const prev = new Date(Date.UTC(y, mo - 1, dd - 1)).toISOString().slice(0, 10);
-    const night = x => !!x && +String(x.inicio || '').split(':')[0] >= 18;
+    const prev = window.Util.addDays(iso, -1);
+    const night = x => !!x && window.Util.isNightStart(x.inicio);
     const cur = B.recebGet(iso, turno), before = B.recebGet(prev, turno);
     const x = cur && !night(cur) ? cur : night(before) ? before : null;
     if (!x) return null;
     // Só as horas dentro da janela de recebimento do turno (salvamentos antigos tinham horas depois dela).
     const res = window.Receb && window.Receb.clip ? window.Receb.clip(x.res, x.date, x.turno) : x.res;
-    const saved = x.at ? new Date(x.at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+    const saved = x.at ? new Date(x.at).toLocaleString('pt-BR', { timeZone: window.Util.TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
     return { ...x, res, saved };
   }
   // Gráfico pequeno do Parcial (SVG, acompanha a escala do report): recebido em cada hora do turno e o acumulado.
   function recebChart(rh, total) {
     const hours = ((rh && rh.res && rh.res.hours) || []).filter(h => h && h.ts);
     if (!hours.length) return `<section class="rs rpx-chart"><h3>📈 Recebimento do turno</h3><div class="muted small rpx-chart-empty">Sem Recebimento por hora salvo para este turno. Consulte e salve na tela <b>Recebimento por hora</b>.</div></section>`;
-    const hm = ts => new Date(ts * 1000).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+    const hm = ts => new Date(ts * 1000).toLocaleTimeString('pt-BR', { timeZone: window.Util.TZ, hour: '2-digit', minute: '2-digit' });
     const W = 880, Hh = 120, padB = 18, padT = 14, n = hours.length, bw = Math.min(56, (W - 8) / n - 6);
     const max = Math.max(1, ...hours.map(h => Number(h.total) || 0));
     let acc = 0;
@@ -124,7 +123,7 @@ window.Reports = (() => {
   const dmy = dt => `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)}/${dt.getFullYear()}`;
   const toDate = d => { const [dd, mm, yy] = d.split('/').map(Number); return new Date(yy, mm - 1, dd); };
   const addDays = (d, n) => { const x = toDate(d); x.setDate(x.getDate() + n); return dmy(x); };
-  const today = () => new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const today = () => new Date().toLocaleDateString('pt-BR', { timeZone: window.Util.TZ });
   const dayLabel = d => `${toDate(d).toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '').replace(/^./, c => c.toUpperCase())}, ${d}`;
   const cal = { open: false, view: null }; // view = 1º dia do mês mostrado
   function calHtml(sel) {

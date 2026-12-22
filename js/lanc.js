@@ -7,8 +7,9 @@ window.Lanc = (() => {
   const esc = H.esc;
   const B = () => window.Base;
   const CT = () => window.Central;
-  const TZ = 'America/Sao_Paulo';
-  const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: TZ });
+  const U = (typeof window !== 'undefined' && window.Util) || require('./util.js'); // no Node (testes) vem do require
+  const { TZ, tsAt, brDate } = U;
+  const today = () => U.todayIso();
   const $ = id => document.getElementById(id);
   let ui = null, bound = false;
   const st = { date: today(), draft: {}, saving: false, area: 'rec', sug: {}, sugBusy: '', fromSug: new Set() };
@@ -87,8 +88,6 @@ window.Lanc = (() => {
   // (ex.: das 22:00 da véspera até 05:30), PM = janela do PM1 (ex.: 09:00–11:15). O que chega fora das janelas não entra.
   // A hora vale pelo horário de início (05:00–06:00 entra no AM se o fim é 05:30). Janela que vira a noite começa na véspera.
   // Avaria HUB/SOC: tela Avarias do dia, pela origem. Transporte: Audit de gestão do dia (rotas, SPR e noshow validado).
-  const OFF_H = 3;   // fuso do hub (UTC−3)
-  const tsAt = (iso, hhmm, plusDays = 0) => { const [y, m, d] = iso.split('-').map(Number), [h, mi] = hhmm.split(':').map(Number); return Date.UTC(y, m - 1, d + plusDays, h + OFF_H, mi) / 1000; };
   function recebSug(iso) {
     const JS = (window.APP_CONFIG || {}).RECEB_JANELAS || {};
     const ok = x => !!(x && x.inicio && x.fim);
@@ -97,7 +96,7 @@ window.Lanc = (() => {
     const buckets = new Map();   // hora -> { total, at } (vale o salvamento mais recente que tem a hora)
     B().recebList().forEach(x => ((x.res && x.res.hours) || []).forEach(h => { const cur = buckets.get(h.ts); if (!cur || x.at > cur.at) buckets.set(h.ts, { total: Number(h.total) || 0, at: x.at }); }));
     const sum = (a, b) => { const hs = [...buckets.entries()].filter(([ts]) => ts >= a && ts < b); return hs.length ? { v: hs.reduce((n, [, h]) => n + h.total, 0), n: hs.length } : null; };
-    const night = x => x.inicio > x.fim;
+    const night = U.crossesMidnight;
     const win = x => sum(tsAt(iso, x.inicio, night(x) ? -1 : 0), tsAt(iso, x.fim));
     const d0 = iso => brDate(iso).slice(0, 5);
     const desc = (x, n, t) => `Recebimento por hora · ${n} h na janela do ${t}: ${x.inicio}${night(x) ? ` de ${d0(shift(iso, -1))}` : ''} até ${x.fim}`;
@@ -116,7 +115,7 @@ window.Lanc = (() => {
   async function auditSug(iso) {
     const A = window.Audit;
     if (!A || !A.daySummary) return {};
-    const all = await A.daySummary(iso, ['AM', 'PM1', 'PM2']);
+    const all = await A.daySummary(iso, U.TURNOS);
     if (!all || !all.ats) return {};
     const per = [];
     for (const sh of all.shifts) { const x = await A.daySummary(iso, [sh]); if (x) per.push([sh, x]); }
@@ -160,8 +159,7 @@ window.Lanc = (() => {
     [...st.fromSug].forEach(p => delete st.draft[p]); st.fromSug.clear();
     draw();
   }
-  const brDate = iso => iso.split('-').reverse().join('/');
-  const shift = (iso, d) => { const x = new Date(iso + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + d); return x.toISOString().slice(0, 10); };
+  const shift = U.addDays;
   const when = at => (at ? new Date(at).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
   const weekday = iso => { const w = new Date(iso + 'T12:00:00Z').toLocaleDateString('pt-BR', { weekday: 'long', timeZone: 'UTC' }); return w.charAt(0).toUpperCase() + w.slice(1); };
   function lastOf(area) {

@@ -4,8 +4,8 @@
 window.Receb = (() => {
   const H = window.Charts;
   const esc = H.esc;
-  const TZ = 'America/Sao_Paulo', OFF = -3 * 3600; // Brasília (sem horário de verão)
-  const TURNOS = ['AM', 'PM1', 'PM2'];
+  const U = (typeof window !== 'undefined' && window.Util) || require('./util.js'); // no Node (testes) vem do require
+  const { TZ, TURNOS, brShort } = U;
   const INICIO = { AM: '06:00', PM1: '14:00', PM2: '22:00' }; // início padrão de cada turno (o líder ajusta)
   const AUTO_MIN = 10;              // atualização automática enquanto a tela está aberta
   const AUTOSAVE_MIN = 60;          // sem hora nova, grava o resultado sozinho no máximo uma vez por hora
@@ -16,12 +16,10 @@ window.Receb = (() => {
   const canSpx = () => !!(api() && api().spxWfm);
   const stripId = v => String(v || '').replace(/^\s*\[[^\]]*\]\s*/, '').trim();
   const LSK = 'hub.receb';
-  const ls = (() => { try { return JSON.parse(localStorage.getItem(LSK)) || {}; } catch (e) { return {}; } })();
-  const lsSave = () => { try { localStorage.setItem(LSK, JSON.stringify(ls)); } catch (e) { /* sem armazenamento */ } };
+  const { data: ls, save: lsSave } = U.screenPrefs(LSK);
   const hm = ts => new Date(ts * 1000).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
   const dm = ts => new Date(ts * 1000).toLocaleDateString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit' });
   const isoOf = ts => new Date(ts * 1000).toLocaleDateString('sv-SE', { timeZone: TZ });
-  const brShort = iso => iso.split('-').reverse().slice(0, 2).join('/');
   const nowTs = () => Math.floor(Date.now() / 1000);
 
   // ---------- Lógica (pura) ----------
@@ -37,7 +35,7 @@ window.Receb = (() => {
     return { hours: order.map(t => ({ ts: t.ts, total: t.total })), ops };
   }
   // Início do turno (HH:MM) no dia do turno -> segundos Unix.
-  const startTs = (iso, hhmm) => { const [y, m, d] = iso.split('-').map(Number), [h, mi] = (hhmm || '00:00').split(':').map(Number); return Date.UTC(y, m - 1, d, h, mi) / 1000 - OFF; };
+  const startTs = (iso, hhmm) => U.tsAt(iso, hhmm);
   // Recebido no turno, ritmo e previsão de término. "to" = fim da janela de recebimento do turno: a hora que começa no fim
   // da janela ou depois não conta (a hora vale pelo horário de início: com fim 05:30, a hora das 05:00 entra).
   // Ritmo: média das 2 últimas horas completas com recebimento; sem hora completa, a hora em andamento proporcional.
@@ -83,17 +81,16 @@ window.Receb = (() => {
   const st = { date: new Date().toLocaleDateString('sv-SE', { timeZone: TZ }), turno: TURNOS.includes(ls.turno) ? ls.turno : 'AM', live: null, busy: false, msg: '', timer: null };
   let ui = null, bound = false;
   const inicio = () => { const J = janela(st.turno); return J ? J.inicio : (ls.inicio && ls.inicio[st.turno]) || INICIO[st.turno]; };
-  const janTxt = J => (J.fim <= J.inicio ? `${J.inicio} da véspera – ${J.fim}` : `${J.inicio} – ${J.fim}`);
+  const janTxt = J => (U.crossesMidnight(J) ? `${J.inicio} da véspera – ${J.fim}` : `${J.inicio} – ${J.fim}`);
   // Dia do turno na tela = o dia em que ele termina, como no resto do app (janelas, lançamentos, mapa de piso, reports):
   // o AM do dia 15 vai das 22:00 do dia 14 às 05:30 do dia 15. Turno da noite = início a partir das 18:00.
   // Na planilha-base o turno continua guardado no dia em que começou (dia anterior), como sempre foi (os reports leem assim).
-  const nightIni = ini => +String(ini || '').split(':')[0] >= 18;
-  const addDay = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+  const nightIni = U.isNightStart, addDay = U.addDays;
   const sDay = () => (nightIni(inicio()) ? addDay(st.date, -1) : st.date); // dia em que o turno começou (chave na planilha)
   const showDay = x => (nightIni(x.inicio) ? addDay(x.date, 1) : x.date);    // salvo -> dia do turno
   // Turno a mostrar agora: o que está rodando ou, fora dele, o último. Depois das 22:00 o AM já é o de amanhã.
   function turnoDay() {
-    const today = new Date().toLocaleDateString('sv-SE', { timeZone: TZ });
+    const today = U.todayIso();
     if (!nightIni(inicio())) return today;
     return startTs(today, inicio()) <= nowTs() ? addDay(today, 1) : today;
   }

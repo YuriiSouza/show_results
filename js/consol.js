@@ -18,11 +18,7 @@ window.Consol = (() => {
   }
 
   // Última linha de cada chave (coluna k) com a data de gravação na coluna atCol.
-  const latest = (rows, key, atCol) => {
-    const m = new Map();
-    (rows || []).forEach(r => { const k = key(r); if (!k) return; const cur = m.get(k); if (!cur || String(r[atCol] || '') >= String(cur[atCol] || '')) m.set(k, r); });
-    return [...m.values()];
-  };
+  const latest = window.Util.latestBy; // a linha mais recente de cada chave
   const inR = (iso, rg) => iso >= rg.from && iso <= rg.to;
 
   // Números de um hub no período: o modelo do período (séries por dia), as somas usadas nos indicadores (acc) e o que

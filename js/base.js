@@ -16,11 +16,26 @@ window.Base = (() => {
   // de antes vai para a planilha do hub atual.
   const target = op => (multi() ? (op.id && op.id !== LEGACY_ID ? op.id : curId()) : (op.id || LEGACY_ID));
   const CHUNK = 45000; // limite seguro por célula (o Google aceita até 50 mil caracteres)
-
-  const ls = {
-    get(k, d) { try { const v = localStorage.getItem('hub.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem('hub.' + k, JSON.stringify(v)); } catch (e) { /* sem espaço */ } },
+  // JSON grande vai em pedaços de CHUNK caracteres, um por coluna, no fim da linha; mais que `max` pedaços = erro `msg`.
+  function splitChunks(json, max, msg) {
+    const chunks = [];
+    for (let k = 0; k < json.length; k += CHUNK) chunks.push(json.slice(k, k + CHUNK));
+    if (chunks.length > max) throw new Error(msg);
+    return chunks;
+  }
+  // Leitura das linhas: todas as células como texto; JSON das colunas a partir de `at` (juntando os pedaços).
+  // parseAt devolve `empty` sem JSON e undefined se o JSON estiver quebrado (a linha é ignorada).
+  const cellsOf = r => r.map(x => (x == null ? '' : String(x)));
+  const parseAt = (cells, at, empty = null) => {
+    const js = cells.slice(at).join('');
+    if (!js) return empty;
+    try { return JSON.parse(js); } catch (e) { return undefined; }
   };
+  // Vale a linha mais recente de cada chave: uma linha mais antiga que a guardada não muda nada (empate: a última lida).
+  const older = (map, key, at, field = 'at') => { const cur = map.get(key); return !!cur && at < cur[field]; };
+
+  const U = (typeof window !== 'undefined' && window.Util) || require('./util.js'); // no Node (testes) vem do require
+  const ls = U.prefs();
 
   let reports = new Map(); // "iso|kind|campo" -> { v, user, at, removed }
   let audits = new Map();  // "iso|turno" -> { date, shift, fileName, status, user, importedAt, importId, summary }
@@ -50,7 +65,7 @@ window.Base = (() => {
   const enabled = () => !!(api && api.baseRead && curId() && signedIn && active);
   const setActive = on => { active = !!on; if (!enabled()) setStatus('off', ''); };
   const setStatus = (state, msg = '') => { status.state = state; status.msg = msg; status.at = new Date(); listeners.forEach(fn => fn(status)); };
-  const clean = err => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const clean = U.cleanErr;
 
   // ---------- Usuário ----------
   const user = () => { const m = multi() && window.Central.me(); return (m && (m.nome || m.email)) || ls.get('user', ''); };
@@ -68,10 +83,10 @@ window.Base = (() => {
   // ---------- Leitura ----------
   // Colunas: Data, Report, Usuário, Gravado em, Aparelho, Campos alterados, Alterações (JSON: { campo: valor | null = removido }).
   function applyReportRow(r) {
-    const [date, kind, who, at, , , json] = r.map(x => (x == null ? '' : String(x)));
+    const [date, kind, who, at, , , json] = cellsOf(r);
     if (!date || !kind || !json) return;
-    let changes;
-    try { changes = JSON.parse(json); } catch (e) { return; }
+    const changes = parseAt([json], 0);
+    if (changes === undefined) return;
     Object.entries(changes || {}).forEach(([field, value]) => {
       const key = `${date}|${kind}|${field}`;
       const cur = reports.get(key);
@@ -81,50 +96,46 @@ window.Base = (() => {
   const reportRow = (iso, kind, changes, who, at) =>
     [iso, kind, who, at, device(), Object.keys(changes).length, JSON.stringify(changes)];
   // Colunas: Data, Turno, Arquivo, Status, Usuário, Gravado em, Import ID, 11 colunas legíveis, Resumo (JSON 1..3).
-  const AUDIT_JSON_AT = 18;
+  const AUDIT_JSON_AT = 18, AUDIT_CHUNKS = 3;
   function applyAuditRow(r) {
-    const cells = r.map(x => (x == null ? '' : String(x)));
+    const cells = cellsOf(r);
     const [date, shift, fileName, st, who, at, importId] = cells;
     if (!date || !shift) return;
     const key = `${date}|${shift}`;
-    const cur = audits.get(key);
-    if (cur && at < cur.importedAt) return;
-    let summary = null;
-    try { const js = cells.slice(AUDIT_JSON_AT).join(''); summary = js ? JSON.parse(js) : null; } catch (e) { return; }
+    if (older(audits, key, at, 'importedAt')) return;
+    const summary = parseAt(cells, AUDIT_JSON_AT);
+    if (summary === undefined) return;
     audits.set(key, { date, shift, fileName, status: st, user: who, importedAt: at, importId, summary });
   }
 
   // Colunas: Data, Status, Usuário, Gravado em, Aparelho, 6 colunas legíveis, Resultado (JSON 1..5).
   const PARCEL_JSON_AT = 11, PARCEL_CHUNKS = 5;
   function applyParcelRow(r) {
-    const cells = r.map(x => (x == null ? '' : String(x)));
+    const cells = cellsOf(r);
     const [date, st, who, at] = cells;
-    if (!date) return;
-    const cur = parcels.get(date);
-    if (cur && at < cur.at) return;
-    let items = [];
-    try { const js = cells.slice(PARCEL_JSON_AT).join(''); items = js ? JSON.parse(js) : []; } catch (e) { return; }
+    if (!date || older(parcels, date, at)) return;
+    const items = parseAt(cells, PARCEL_JSON_AT, []);
+    if (items === undefined) return;
     parcels.set(date, { date, status: st, user: who, at, items: Array.isArray(items) ? items : [] });
   }
   // MapaPiso: Data, Turno, Status, Usuário, Gravado em, Aparelho, Mudanças, Pessoas, Mapa (JSON 1..5).
   const MAPA_JSON_AT = 8, MAPA_CHUNKS = 5;
   function applyMapaRow(r) {
-    const cells = r.map(x => (x == null ? '' : String(x)));
+    const cells = cellsOf(r);
     const [date, turno, st, who, at] = cells;
     if (!date || !turno) return;
-    const key = `${date}|${turno}`, cur = mapas.get(key);
-    if (cur && at < cur.at) return;
-    let map = null;
-    try { const js = cells.slice(MAPA_JSON_AT).join(''); map = js ? JSON.parse(js) : null; } catch (e) { return; }
+    const key = `${date}|${turno}`;
+    if (older(mapas, key, at)) return;
+    const map = parseAt(cells, MAPA_JSON_AT);
+    if (map === undefined) return;
     mapas.set(key, { date, turno, status: st, user: who, at, map });
   }
   // Guarda todos os salvamentos de cada dia/turno (não só o mais recente).
   function histMapaRow(r) {
-    const cells = r.map(x => (x == null ? '' : String(x)));
+    const cells = cellsOf(r);
     const [date, turno, st, who, at] = cells;
     if (!date || !turno || st === 'excluido') return;
-    let map = null;
-    try { const js = cells.slice(MAPA_JSON_AT).join(''); map = js ? JSON.parse(js) : null; } catch (e) { return; }
+    const map = parseAt(cells, MAPA_JSON_AT);
     if (!map) return;
     const key = `${date}|${turno}`, list = mapaHist.get(key) || [];
     if (!list.some(x => x.at === at)) list.push({ user: who, at, map });
@@ -132,37 +143,31 @@ window.Base = (() => {
   }
   // ErrosPiso: ID, Data, Turno, Tipo, Código, Rota/letra, Horário, Responsáveis, Status, Usuário, Gravado em, Aparelho, Detalhe (JSON).
   function applyErroRow(r) {
-    const c = r.map(x => (x == null ? '' : String(x)));
+    const c = cellsOf(r);
     const [id, date, turno, tipo, code, rota, time, resp, st, who, at, , json] = c;
-    if (!id || !date) return;
-    const cur = erros.get(id);
-    if (cur && at < cur.at) return;
-    let detail = {};
-    try { detail = json ? JSON.parse(json) : {}; } catch (e) { detail = {}; }
+    if (!id || !date || older(erros, id, at)) return;
+    const detail = (json && parseAt([json], 0)) || {};
     erros.set(id, { id, date, turno, tipo, code, rota, time, resp: resp ? resp.split(' | ') : [], status: st, user: who, at, detail });
   }
   // RecebimentoHora: Data, Turno, Status, Usuário, Gravado em, Aparelho, Início, A receber, Recebido, Ritmo, Previsão, Operadores, Resultado (JSON 1..2).
   const RH_JSON_AT = 12, RH_CHUNKS = 2;
   function applyRecebRow(r) {
-    const c = r.map(x => (x == null ? '' : String(x)));
+    const c = cellsOf(r);
     const [date, turno, st, who, at, , inicio, meta] = c;
     if (!date || !turno) return;
-    const key = `${date}|${turno}`, cur = recebs.get(key);
-    if (cur && at < cur.at) return;
-    let res = null;
-    try { const js = c.slice(RH_JSON_AT).join(''); res = js ? JSON.parse(js) : null; } catch (e) { return; }
+    const key = `${date}|${turno}`;
+    if (older(recebs, key, at)) return;
+    const res = parseAt(c, RH_JSON_AT);
+    if (res === undefined) return;
     recebs.set(key, { date, turno, status: st, user: who, at, inicio, meta: meta === '' ? null : Number(meta), res });
   }
   // Avarias: ID, Data, BR, Origem, Tipo, Setor, Observação, Responsável, Recebido em, Tratativa, Ação tomada, Evidência,
   // Status, Usuário, Gravado em, Aparelho, Detalhe (JSON).
   function applyAvariaRow(r) {
-    const c = r.map(x => (x == null ? '' : String(x)));
+    const c = cellsOf(r);
     const [id, date, br, origem, tipo, setor, obs, resp, recebidoEm, trat, acao, evid, st, who, at, , json] = c;
-    if (!id || !date) return;
-    const cur = avarias.get(id);
-    if (cur && at < cur.at) return;
-    let detail = {};
-    try { detail = json ? JSON.parse(json) : {}; } catch (e) { detail = {}; }
+    if (!id || !date || older(avarias, id, at)) return;
+    const detail = (json && parseAt([json], 0)) || {};
     avarias.set(id, { id, date, br, origem, tipo, setor, obs, resp, recebidoEm, trat: trat || 'Aberto', acao, evid, status: st, user: who, at, detail });
   }
   // Indicadores: Data, Indicador, Valor, Status, Usuário, Gravado em, Origem. Vale a linha mais recente de cada dia/indicador.
@@ -171,58 +176,53 @@ window.Base = (() => {
     const [date, path, v, st, who, at] = c;
     const iso = String(date).trim(), key = `${iso}|${String(path).trim()}`;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !path) return;
-    const cur = indic.get(key), when = String(at);
-    if (cur && when < cur.at) return;
+    const when = String(at);
+    if (older(indic, key, when)) return;
     const n = v === '' || st === 'excluido' ? null : Number(v);
     indic.set(key, { v: n != null && isFinite(n) ? n : null, user: String(who), at: when });
   }
   // HSE: Mês, Status, Usuário, Gravado em, Origem, HSE (JSON 1..3).
   const HSE_JSON_AT = 5, HSE_CHUNKS = 3;
   function applyHseRow(r) {
-    const c = r.map(x => (x == null ? '' : String(x)));
+    const c = cellsOf(r);
     const [month, st, who, at] = c;
-    if (!/^\d{4}-\d{2}$/.test(month)) return;
-    const cur = hses.get(month);
-    if (cur && at < cur.at) return;
-    let hse = null;
-    try { const js = c.slice(HSE_JSON_AT).join(''); hse = js ? JSON.parse(js) : null; } catch (e) { return; }
+    if (!/^\d{4}-\d{2}$/.test(month) || older(hses, month, at)) return;
+    const hse = parseAt(c, HSE_JSON_AT);
+    if (hse === undefined) return;
     hses.set(month, { month, user: who, at, hse: st === 'excluido' ? null : hse });
   }
   // NoShow: Data, Turno, AT, Validação (confirmado | erro | '' = a validar), Observação, Usuário, Gravado em.
   function applyNoShowRow(r) {
-    const [date, turno, at, val, obs, who, when] = r.map(x => (x == null ? '' : String(x)));
+    const [date, turno, at, val, obs, who, when] = cellsOf(r);
     if (!date || !turno || !at) return;
-    const key = `${date}|${turno}|${at}`, cur = noshows.get(key);
-    if (cur && when < cur.at) return;
+    const key = `${date}|${turno}|${at}`;
+    if (older(noshows, key, when)) return;
     noshows.set(key, { status: val, obs, user: who, at: when });
   }
-  // Reunioes: ID, Nome, Status, Usuário, Gravado em, Configuração (JSON em pedaços).
+  // Reunioes: ID, Nome, Status, Usuário, Gravado em, Configuração (JSON 1..2).
+  const REUNIAO_CHUNKS = 2;
   function applyReuniaoRow(r) {
-    const c = r.map(x => (x == null ? '' : String(x)));
+    const c = cellsOf(r);
     const [id, nome, st, who, at] = c;
-    if (!id) return;
-    const cur = reunioes.get(id);
-    if (cur && at < cur.at) return;
-    let cfg = null;
-    try { const js = c.slice(5).join(''); cfg = js ? JSON.parse(js) : null; } catch (e) { return; }
+    if (!id || older(reunioes, id, at)) return;
+    const cfg = parseAt(c, 5);
+    if (cfg === undefined) return;
     reunioes.set(id, { id, nome, cfg, user: who, at, removed: st === 'excluido' });
   }
-  const APPLY = { Reunioes: applyReuniaoRow, NoShow: applyNoShowRow, Indicadores: applyIndRow, HSE: applyHseRow, Avarias: applyAvariaRow, RecebimentoHora: applyRecebRow, Reports: applyReportRow, Audit: applyAuditRow, Parcel: applyParcelRow, MapaPiso: applyMapaRow, ErrosPiso: applyErroRow };
+  // Guia da planilha -> campo da leitura (base:read) e função que aplica cada linha, na ordem em que são aplicadas.
+  const TABS = [
+    ['NoShow', 'noshow', applyNoShowRow], ['Reunioes', 'reunioes', applyReuniaoRow], ['Indicadores', 'indicadores', applyIndRow],
+    ['HSE', 'hse', applyHseRow], ['Reports', 'reports', applyReportRow], ['Audit', 'audit', applyAuditRow], ['Parcel', 'parcel', applyParcelRow],
+    ['MapaPiso', 'mapa', r => { applyMapaRow(r); histMapaRow(r); }], ['ErrosPiso', 'erros', applyErroRow],
+    ['RecebimentoHora', 'receb', applyRecebRow], ['Avarias', 'avarias', applyAvariaRow],
+  ];
+  // Linhas da fila (ainda não enviadas): só o "mais recente" (o histórico do mapa vem da planilha).
+  const APPLY = { ...Object.fromEntries(TABS.map(([tab, , fn]) => [tab, fn])), MapaPiso: applyMapaRow };
 
   function applyData(data, ID) {
     reports = new Map(); audits = new Map(); parcels = new Map(); recebs = new Map(); mapaHist.clear(); mapas = new Map(); erros = new Map();
     avarias = new Map(); indic = new Map(); hses = new Map(); noshows = new Map(); reunioes = new Map();
-    (data.noshow || []).forEach(applyNoShowRow);
-    (data.reunioes || []).forEach(applyReuniaoRow);
-    (data.indicadores || []).forEach(applyIndRow);
-    (data.hse || []).forEach(applyHseRow);
-    (data.reports || []).forEach(applyReportRow);
-    (data.audit || []).forEach(applyAuditRow);
-    (data.parcel || []).forEach(applyParcelRow);
-    (data.mapa || []).forEach(r => { applyMapaRow(r); histMapaRow(r); });
-    (data.erros || []).forEach(applyErroRow);
-    (data.receb || []).forEach(applyRecebRow);
-    (data.avarias || []).forEach(applyAvariaRow);
+    TABS.forEach(([, field, fn]) => (data[field] || []).forEach(fn));
     // O que ainda está na fila (não enviado) vale por cima do que veio da planilha (só o que é desta planilha).
     ls.get('basePending', []).filter(op => target(op) === ID).forEach(op => op.rows.forEach(APPLY[op.tab] || (() => {})));
   }
@@ -360,9 +360,7 @@ window.Base = (() => {
     const importId = `${rep.date}_${rep.shift}_${Date.now().toString(36)}`;
     const x = rep.summary;
     const json = JSON.stringify(x);
-    const chunks = [];
-    for (let k = 0; k < json.length; k += CHUNK) chunks.push(json.slice(k, k + CHUNK));
-    if (chunks.length > 3) throw new Error('Resumo grande demais para a planilha-base.');
+    const chunks = splitChunks(json, AUDIT_CHUNKS, 'Resumo grande demais para a planilha-base.');
     const avg = x.mins.length ? x.mins.reduce((a, b) => a + b, 0) / x.mins.length : '';
     const meta = (window.APP_CONFIG.METAS || {}).tempoConferenciaMin || 6;
     const hm = iso => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '');
@@ -387,9 +385,7 @@ window.Base = (() => {
   async function parcelSave(iso, items) {
     const who = await ensureUser(), at = nowIso();
     const json = JSON.stringify(items);
-    const chunks = [];
-    for (let k = 0; k < json.length; k += CHUNK) chunks.push(json.slice(k, k + CHUNK));
-    if (chunks.length > PARCEL_CHUNKS) throw new Error('Resultado grande demais para a planilha-base. Salve menos pacotes por dia.');
+    const chunks = splitChunks(json, PARCEL_CHUNKS, 'Resultado grande demais para a planilha-base. Salve menos pacotes por dia.');
     const n = s => items.filter(x => x.s === s).length;
     const row = [iso, 'ativo', who, at, device(), items.length, n('ok'), n('noat'), n('avaria'), n('xpt'), new Set(items.map(x => x.op).filter(Boolean)).size, ...chunks];
     applyParcelRow(row);
@@ -408,9 +404,7 @@ window.Base = (() => {
   async function mapaSave(iso, turno, map) {
     const who = await ensureUser(), at = nowIso();
     const json = JSON.stringify(map);
-    const chunks = [];
-    for (let k = 0; k < json.length; k += CHUNK) chunks.push(json.slice(k, k + CHUNK));
-    if (chunks.length > MAPA_CHUNKS) throw new Error('Mapa grande demais para a planilha-base.');
+    const chunks = splitChunks(json, MAPA_CHUNKS, 'Mapa grande demais para a planilha-base.');
     const people = new Set();
     (map.versions || []).forEach(v => Object.values(v.slots || {}).forEach(n => { if (n) people.add(n); }));
     const row = [iso, turno, 'ativo', who, at, device(), (map.versions || []).length, people.size, ...chunks];
@@ -460,11 +454,9 @@ window.Base = (() => {
     const who = await ensureUser(), at = nowIso();
     const res = rec.res || null;
     const json = res ? JSON.stringify(res) : '';
-    const chunks = [];
-    for (let k = 0; k < json.length; k += CHUNK) chunks.push(json.slice(k, k + CHUNK));
-    if (chunks.length > RH_CHUNKS) throw new Error('Resultado grande demais para a planilha-base.');
+    const chunks = splitChunks(json, RH_CHUNKS, 'Resultado grande demais para a planilha-base.');
     const row = [iso, turno, 'ativo', who, at, device(), rec.inicio || '', rec.meta == null ? '' : rec.meta,
-      res ? res.recebido : '', res && res.ritmo != null ? Math.round(res.ritmo) : '', res && res.eta ? new Date(res.eta * 1000).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '',
+      res ? res.recebido : '', res && res.ritmo != null ? Math.round(res.ritmo) : '', res && res.eta ? new Date(res.eta * 1000).toLocaleString('pt-BR', { timeZone: U.TZ }) : '',
       res ? (res.ops || []).length : '', ...chunks];
     applyRecebRow(row);
     queue('RecebimentoHora', [row]);
@@ -496,7 +488,7 @@ window.Base = (() => {
     const rows = [];
     indic.forEach((x, k) => { if (x.v == null) return; const [iso, path] = k.split('|'); rows.push({ iso, path, v: x.v }); });
     if (!rows.length) return null;
-    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    const today = U.todayIso();
     const last = rows.reduce((m, r) => (r.iso > m ? r.iso : m), '');
     const hseByMonth = {};
     hses.forEach(h => { if (h.hse) hseByMonth[h.month] = h.hse; });
@@ -520,9 +512,7 @@ window.Base = (() => {
     return rows.length;
   }
   const hseRow = (month, hse, who, at, origem) => {
-    const json = JSON.stringify(hse || null), chunks = [];
-    for (let k = 0; k < json.length; k += CHUNK) chunks.push(json.slice(k, k + CHUNK));
-    if (chunks.length > HSE_CHUNKS) throw new Error('HSE grande demais para a planilha.');
+    const chunks = splitChunks(JSON.stringify(hse || null), HSE_CHUNKS, 'HSE grande demais para a planilha.');
     return [month, 'ativo', who, at, origem || device(), ...chunks];
   };
   // Validação das rotas noshow (tela Audit de gestão).
@@ -535,9 +525,8 @@ window.Base = (() => {
   // Reuniões (tela Reuniões): apresentações salvas na planilha do hub, para toda a equipe.
   const reuniaoList = () => [...reunioes.values()].filter(x => !x.removed && x.cfg).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   async function reuniaoSave(id, nome, cfg) {
-    const json = JSON.stringify(cfg || {});
-    if (json.length > CHUNK * 2) throw new Error('Reunião grande demais para a planilha.');
-    const row = [id, nome, 'ativo', await ensureUser(), nowIso(), json.slice(0, CHUNK), json.slice(CHUNK)];
+    const [a, b = ''] = splitChunks(JSON.stringify(cfg || {}), REUNIAO_CHUNKS, 'Reunião grande demais para a planilha.');
+    const row = [id, nome, 'ativo', await ensureUser(), nowIso(), a, b];
     applyReuniaoRow(row);
     queue('Reunioes', [row]);
   }
@@ -602,5 +591,6 @@ window.Base = (() => {
     indicadoresModel, indicadoresSave, indDiff, hseRow, parseExisting, hseGet, hseMeta, hseSave, hseByMonth, noshowGet, noshowSet, reuniaoList, reuniaoSave, reuniaoDelete, hasIndicadores: () => indic.size > 0,
     indicadorGet: (iso, path) => indic.get(`${iso}|${path}`) || null,
     sheetUrl: () => (curId() ? `https://docs.google.com/spreadsheets/d/${curId()}/edit` : ''),
+    _: { applyData, splitChunks, CHUNK }, // para os testes
   };
 })();

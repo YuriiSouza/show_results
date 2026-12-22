@@ -4,7 +4,7 @@
 // As reuniões ficam na guia Reunioes da planilha do hub (js/base.js), para toda a equipe; sem planilha, no aparelho.
 window.Reunioes = (() => {
   const H = window.Charts, f = H.fmt;
-  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const esc = window.Util.escHtml;
   const B = () => window.Base;
   const shared = () => !!(B() && B().enabled());
   const canEdit = () => !(window.Central && window.Central.on() && window.Central.readOnly());
@@ -64,8 +64,7 @@ window.Reunioes = (() => {
     ['ontem', 'Ontem'], ['hoje', 'Hoje'], ['ult7', 'Últimos 7 dias (até ontem)'], ['semana', 'Semana passada (seg a dom)'],
     ['semanaAtual', 'Esta semana (seg até ontem)'], ['mes', 'Mês atual (até ontem)'], ['mesAnt', 'Mês anterior'], ['escolher', 'Escolher na hora'],
   ];
-  const todayIso = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
-  const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const { todayIso, addDays } = window.Util;
   const dow = iso => new Date(`${iso}T12:00:00Z`).getUTCDay();   // 0 = domingo
   function periodRange(kind, today = todayIso()) {
     const ontem = addDays(today, -1);
@@ -81,13 +80,13 @@ window.Reunioes = (() => {
     }
   }
   const isoOf = d => d.split('/').reverse().join('-');
-  const brOf = iso => iso.split('-').reverse().join('/');
-  const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const brOf = window.Util.brDate;
+  const WD = window.Util.DIAS_SEMANA;
   const daysBetween = (a, b) => { const out = []; for (let d = a; d <= b && out.length < 120; d = addDays(d, 1)) out.push(d); return out; };
 
   // ---------- Armazenamento ----------
-  const lsGet = () => { try { return JSON.parse(localStorage.getItem(LS) || '[]'); } catch (e) { return []; } };
-  const lsSet = v => { try { localStorage.setItem(LS, JSON.stringify(v)); } catch (e) { /* sem armazenamento */ } };
+  const lsGet = () => window.Util.readJson(LS, []) || [];
+  const lsSet = v => window.Util.writeJson(LS, v);
   const list = () => (shared() ? B().reuniaoList().map(r => ({ id: r.id, nome: r.nome, ...r.cfg, user: r.user, at: r.at })) : lsGet());
   async function save(r) {
     const cfg = { periodo: r.periodo, itens: r.itens };
@@ -176,7 +175,7 @@ window.Reunioes = (() => {
     down: ['hc.total.pctAbs', 'tr.ats', 'inv.total', 'inv.ma.T1.total', 'inv.ma.T3.total', 'rev.onHold', 'rev.avariaHub', 'rev.avariaSoc', 'rev.avariaXpt', 'rev.retornoSoc'] };
   const betterOf = c => (BETTER.up.includes(c.key) ? 'up' : BETTER.down.includes(c.key) ? 'down' : null);
   const isRate = c => c.fmt === pct || c.fmt === pct2 || c.agg === 'avg' || c.key === 'phd.phd';
-  const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const MES = window.Util.MESES_CURTOS;
   const dShort = iso => `${iso.slice(8)}/${iso.slice(5, 7)}`;
   const dLong = iso => `${+iso.slice(8)} ${MES[+iso.slice(5, 7) - 1]}`;
   const rangeTxt = (a, b) => (a === b ? `${dLong(a)} ${a.slice(0, 4)}` : a.slice(0, 7) === b.slice(0, 7) ? `${+a.slice(8)} a ${dLong(b)} ${b.slice(0, 4)}` : `${dLong(a)} a ${dLong(b)} ${b.slice(0, 4)}`);

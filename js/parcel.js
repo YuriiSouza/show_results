@@ -11,7 +11,8 @@ window.Parcel = (() => {
   const MAX_ROWS = 300;       // linhas desenhadas na tabela (o filtro e a consulta valem para todas)
   const MAX_DISTINCT = 300;   // colunas com mais valores distintos que isso não ganham filtro
   const CONCURRENCY = 2;     // consultas em andamento ao mesmo tempo (o ritmo de 2 s entre chamadas é do processo principal)
-  const TZ = 'America/Sao_Paulo';
+  const U = window.Util;
+  const { TZ } = U;
 
   const st = { file: '', demo: false, headers: [], rows: [], codeCol: 0, distinct: [], hidden: new Set(), filters: {}, search: '', view: [],
     selected: new Set(), session: false, out: new Map(), ats: new Map(), results: [], run: null,
@@ -27,7 +28,7 @@ window.Parcel = (() => {
   // Os filtros do relatório são guardados pelo nome da coluna, para valerem no próximo arquivo importado.
   const SAVE_KEY = 'hub.parcel';
   const RF_SETS = ['status', 'driver', 'cage', 'op'];
-  const saved = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch (e) { return {}; } })();
+  const saved = U.readJson(SAVE_KEY, {}) || {};
   if (['req', 'rel', 'hist'].includes(saved.tab)) st.tab = saved.tab;
   if (saved.hf) { st.hf.q = String(saved.hf.q || ''); ['status', 'op'].forEach(k => { st.hf[k] = new Set(Array.isArray(saved.hf[k]) ? saved.hf[k] : []); }); }
   if (saved.rf) { st.rf.q = String(saved.rf.q || ''); RF_SETS.forEach(k => { st.rf[k] = new Set(Array.isArray(saved.rf[k]) ? saved.rf[k] : []); }); }
@@ -35,14 +36,14 @@ window.Parcel = (() => {
   // Dia da AT = data no código (AT20260929…). Guarda no máx. 30 dias.
   const AT_KEY = 'hub.parcel.ats';
   const atDay = at => { const m = /^AT(\d{4})(\d{2})(\d{2})/.exec(at); return m ? `${m[1]}-${m[2]}-${m[3]}` : ''; };
-  const atStore = (() => { try { return JSON.parse(localStorage.getItem(AT_KEY)) || {}; } catch (e) { return {}; } })();
+  const atStore = U.readJson(AT_KEY, {}) || {};
   function atRemember(at, data) {
-    const today = new Date().toLocaleDateString('sv-SE', { timeZone: TZ }), d = atDay(at);
+    const today = U.todayIso(), d = atDay(at);
     if (!d || d >= today) return;
     const old = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
     Object.keys(atStore).forEach(k => { if (atDay(k) < old) delete atStore[k]; });
     atStore[at] = data;
-    try { localStorage.setItem(AT_KEY, JSON.stringify(atStore)); } catch (e) { /* sem armazenamento: consulta de novo */ }
+    U.writeJson(AT_KEY, atStore); // sem armazenamento: consulta de novo
   }
   function persist() {
     if (st.headers.length && !st.demo) {
@@ -53,7 +54,7 @@ window.Parcel = (() => {
     saved.tab = st.tab;
     saved.rf = { q: st.rf.q, ...Object.fromEntries(RF_SETS.map(k => [k, [...st.rf[k]]])) };
     saved.hf = { q: st.hf.q, status: [...st.hf.status], op: [...st.hf.op] };
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved)); } catch (e) { /* sem armazenamento: os filtros valem só nesta sessão */ }
+    U.writeJson(SAVE_KEY, saved); // sem armazenamento: os filtros valem só nesta sessão
   }
 
   // ---------- Leitura do arquivo ----------
@@ -712,19 +713,9 @@ window.Parcel = (() => {
   }
 
   function exportCsv() {
-    // Texto que começa com = + - @ ganha um apóstrofo, para o Excel não tratar como fórmula.
-    const cell = v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
     const lines = [RESULT_COLS.map(([h]) => h), ...st.results.filter(c => st.out.has(c)).map(resultCells)];
-    const text = '﻿' + lines.map(l => l.map(cell).join(';')).join('\r\n');
     const name = `parcel-rastreio-${new Date().toLocaleString('sv-SE', { timeZone: TZ }).replace(/[: ]/g, '-')}.csv`;
-    // No celular não existe download por link: o app grava o arquivo e abre o "Compartilhar".
-    if (api() && api().saveFile) return api().saveFile(name, text).catch(err => ui.toast('Não foi possível exportar: ' + (err.message || err), true));
-    const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    return U.download(name, U.csv(lines), err => ui.toast('Não foi possível exportar: ' + (err.message || err), true));
   }
 
   async function copyText(text, msg = 'JSON copiado') {
@@ -736,7 +727,7 @@ window.Parcel = (() => {
     ui.toast(msg);
   }
 
-  // ---------- Consulta (no máx. 3 ao mesmo tempo; um código com erro não derruba os outros) ----------
+  // ---------- Consulta (no máx. CONCURRENCY = 2 ao mesmo tempo; um código com erro não derruba os outros) ----------
   // Códigos da consulta atual que deram erro: no rastreio ou no detalhe da AT.
   const failed = () => st.results.filter(c => { const o = st.out.get(c); return o && (!o.ok || o.atErr); });
 

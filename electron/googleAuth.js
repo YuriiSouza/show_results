@@ -7,10 +7,8 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
-const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
-const SCOPES = 'https://www.googleapis.com/auth/spreadsheets openid email';
+// Endereços e escopos do login Google: os mesmos do celular (js/sheets-core.js).
+const { AUTH_URL, TOKEN_URL, REVOKE_URL, SCOPES } = require('../js/sheets-core.js').OAUTH;
 const SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000;
 
 const TOKEN_FILE = () => path.join(app.getPath('userData'), 'google-auth.bin');

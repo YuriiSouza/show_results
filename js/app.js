@@ -5,10 +5,9 @@
   const f = H.fmt;
   const esc = H.esc;
 
-  const LS = {
-    get(k, d) { try { const v = localStorage.getItem('hub.' + k); return v == null ? d : v; } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem('hub.' + k, v); } catch (e) { /* armazenamento indisponível */ } },
-  };
+  const U = window.Util;
+  // Preferências da casca (aba, tema, período…): texto puro em hub.<chave>.
+  const LS = { get: (k, d) => U.readText('hub.' + k, d), set: (k, v) => U.writeText('hub.' + k, v) };
 
   const state = {
     model: null, sheetName: '', demo: false, updatedAt: null, loading: false,
@@ -50,13 +49,13 @@
     { id: 'inventario', group: 'Operação', label: 'Inventário', daily: true, render: renderInventario },
     { id: 'reversa', group: 'Operação', label: 'Reversa', daily: true, render: renderReversa },
     { id: 'transporte', group: 'Operação', label: 'Transporte', daily: true, render: renderTransporte },
-    { id: 'consol', group: 'Qualidade', label: 'Consolidado dos hubs', daily: true, visible: () => !!(window.Central && window.Central.on() && window.Central.MULTI.includes(window.Central.role()) && window.Central.myHubs().length), render: () => window.Consol.render(csCtx) },
-    { id: 'audit', group: 'Qualidade', label: 'Audit de gestão', daily: true, render: () => window.Audit.render(uiCtx) },
-    { id: 'parcel', group: 'Qualidade', label: 'Parcel', daily: true, render: () => window.Parcel.render(pcCtx) },
-    { id: 'avarias', group: 'Qualidade', label: 'Avarias', daily: true, render: () => window.Avarias.render(avCtx) },
-    { id: 'mapa', group: 'Piso', label: 'Mapa de piso', daily: true, render: () => window.Piso.renderMapa(pisoCtx) },
-    { id: 'rechora', group: 'Piso', label: 'Recebimento por hora', daily: true, render: () => window.Receb.render(rhCtx) },
-    { id: 'erros', group: 'Piso', label: 'Erros de piso', daily: true, render: () => window.Piso.renderErros(pisoCtx) },
+    { id: 'consol', group: 'Qualidade', label: 'Consolidado dos hubs', daily: true, ownData: true, visible: () => !!(window.Central && window.Central.on() && window.Central.MULTI.includes(window.Central.role()) && window.Central.myHubs().length), render: () => window.Consol.render(csCtx) },
+    { id: 'audit', group: 'Qualidade', label: 'Audit de gestão', daily: true, ownData: true, render: () => window.Audit.render(uiCtx) },
+    { id: 'parcel', group: 'Qualidade', label: 'Parcel', daily: true, ownData: true, render: () => window.Parcel.render(pcCtx) },
+    { id: 'avarias', group: 'Qualidade', label: 'Avarias', daily: true, ownData: true, render: () => window.Avarias.render(avCtx) },
+    { id: 'mapa', group: 'Piso', label: 'Mapa de piso', daily: true, ownData: true, render: () => window.Piso.renderMapa(pisoCtx) },
+    { id: 'rechora', group: 'Piso', label: 'Recebimento por hora', daily: true, ownData: true, render: () => window.Receb.render(rhCtx) },
+    { id: 'erros', group: 'Piso', label: 'Erros de piso', daily: true, ownData: true, render: () => window.Piso.renderErros(pisoCtx) },
     { id: 'hse', group: 'Segurança', label: 'HSE', daily: false, render: renderHSE },
     { id: 'rpP1', group: 'Reports', label: 'Parcial T1', daily: true, report: true, render: () => window.Reports.render('rpP1', rpCtx) },
     { id: 'rpF1', group: 'Reports', label: 'Fechamento T1', daily: true, report: true, render: () => window.Reports.render('rpF1', rpCtx) },
@@ -81,9 +80,9 @@
   // No aplicativo desktop, window.hubApi (electron/preload.js) lê a planilha pela API do Google.
   // Fora do app (ex.: navegador), só o modo demonstração está disponível.
   const api = window.hubApi || null;
-  const cleanErr = err => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const { cleanErr } = U;
 
-  const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  const MONTHS = U.MESES;
   const ym = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   const monthName = key => { const [y, m] = key.split('-'); return `${MONTHS[+m - 1]} ${y}`; };
   const shortMonth = key => { const [y, m] = key.split('-'); return `${MONTHS[+m - 1].slice(0, 3).toLowerCase()}/${y.slice(2)}`; };
@@ -471,7 +470,7 @@
   const rpCtx = {
     main, empty, model: () => state.model,
     // Dia do report (dd/mm/aaaa): não depende do filtro de período nem de o dia ter dados nas guias.
-    day: () => state.rpDay || (state.rpDay = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })),
+    day: () => state.rpDay || (state.rpDay = new Date().toLocaleDateString('pt-BR', { timeZone: U.TZ })),
     setDay: d => { state.rpDay = d; renderAll(); },
     isActive: id => state.tab === id,
     toast: (...a) => toast(...a),
@@ -491,26 +490,19 @@
     },
   };
 
-  // Contexto usado pela aba Parcel (js/parcel.js).
-  // Contexto usado pelas telas Mapa de piso e Erros de piso (js/piso.js).
-  const pisoCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: id => state.tab === id,
-    range: () => uiCtx.range(), model: () => state.model, ym: d => ym(d) };
-
-  // Contexto da tela Recebimento por hora (js/receb.js).
-  const rhCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'rechora', range: () => uiCtx.range() };
-
-  const pcCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'parcel', range: () => uiCtx.range() };
-
-  // Contexto da tela Avarias (js/avarias.js).
-  const avCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'avarias', range: () => uiCtx.range() };
-
-  // Contexto da Administração (js/admin.js).
-  const lcCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'lanc', rebuild: () => refresh({ silent: true }) };
-  const rgCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'regional', range: () => uiCtx.range() };
-  const riCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'regimport' };
-  const csCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'consol', range: () => uiCtx.range() };
-  const ruCtx = { main, card, head, empty, kpi, model: () => state.model, toast: (...a) => toast(...a), isActive: () => state.tab === 'reunioes' };
-  const adCtx = { main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === 'admin', refresh: () => refresh() };
+  // Contexto das telas em módulo próprio (piso, receb, parcel, avarias, lanc, regional, consol, reunioes, admin): o mesmo
+  // para todas (montar o card, o cabeçalho, os KPIs, o aviso…), com isActive da própria aba e extras de cada uma.
+  const screenCtx = (id, extra = {}) => ({ main, card, head, empty, kpi, toast: (...a) => toast(...a), isActive: () => state.tab === id, range: () => uiCtx.range(), ...extra });
+  const pisoCtx = screenCtx('mapa', { isActive: id => state.tab === id, model: () => state.model, ym: d => ym(d) }); // Mapa e Erros de piso
+  const rhCtx = screenCtx('rechora');
+  const pcCtx = screenCtx('parcel');
+  const avCtx = screenCtx('avarias');
+  const lcCtx = screenCtx('lanc', { rebuild: () => refresh({ silent: true }) });
+  const rgCtx = screenCtx('regional');
+  const riCtx = screenCtx('regimport');
+  const csCtx = screenCtx('consol');
+  const ruCtx = screenCtx('reunioes', { model: () => state.model });
+  const adCtx = screenCtx('admin', { refresh: () => refresh() });
 
   // Créditos no rodapé de cada tela.
   const CREDITS = {
@@ -535,7 +527,8 @@
     $('footCredit').textContent = CREDITS[tab.id] || 'Desenvolvido por Yuri Peixoto';
     balanceKpis();
     // Período sem nenhum lançamento: avisa e oferece ir para o último dia com dados.
-    if (tab.daily && !tab.report && tab.id !== 'audit' && tab.id !== 'consol' && tab.id !== 'parcel' && tab.id !== 'avarias' && tab.id !== 'erros' && tab.id !== 'rechora' && tab.id !== 'mapa' && dataIdx(state.model, state.from, state.to) < 0) {
+    // Telas com dados próprios (ownData na tabela TABS) não dependem dos lançamentos das guias.
+    if (tab.daily && !tab.report && !tab.ownData && dataIdx(state.model, state.from, state.to) < 0) {
       const last = dataIdx(state.model);
       main.insertAdjacentHTML('afterbegin', `<div class="no-data"><span>📭 Não há dados lançados nas guias entre <b>${state.model.dates[state.from]}</b> e <b>${state.model.dates[state.to]}</b>.</span>
         ${last >= 0 ? `<button class="btn-primary solid" data-goto-last="${last}">Ver o último dia com dados (${state.model.dates[last]})</button>` : ''}</div>`);

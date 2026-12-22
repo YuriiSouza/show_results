@@ -5,7 +5,7 @@ const fs = require('fs'), vm = require('vm'), path = require('path');
 const ctx = { window: {}, console, document: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} } };
 ctx.window.window = ctx.window; ctx.window.document = ctx.document; ctx.window.addEventListener = () => {}; vm.createContext(ctx);
 ctx.window.Charts = { fmt: { int: v => String(v), dec: v => String(v), pct: v => String(v) } };
-for (const f of ['js/config.js', 'js/reunioes.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), ctx);
+for (const f of ['js/config.js', 'js/util.js', 'js/reunioes.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), ctx);
 const R = ctx.window.Reunioes;
 const plain = o => JSON.parse(JSON.stringify(o));
 

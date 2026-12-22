@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), vm = require('vm'), path = require('path');
-const SRC = ['js/config.js', 'js/central.js'].map(f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'));
+const SRC = ['js/config.js', 'js/util.js', 'js/central.js'].map(f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'));
 
 const AT = '2026-11-20T10:00:00.000Z';
 const row = (email, papel, hubs, status = 'ativo') => [email, email.split('@')[0], papel, hubs, status, 'seed', AT];
