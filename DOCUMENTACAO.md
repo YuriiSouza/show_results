@@ -73,8 +73,9 @@ App de operação de um hub de última milha (Shopee Xpress, HUB LGO 03 – Aná
 ### Ordem de carga dos scripts ([index.html](index.html))
 
 `chart.umd.js → version → config → applog → parser → sample-data → model → charts → central → base → audit →
-ui-confirm → help → spx-session → parcel-core → parcel → avarias → reports → piso → receb → updater → admin →
-regional-core → regional → regional-views → consol → hselanc → lanc → reunioes → tour → app`
+ui-confirm → help → spx-session → estrat → parcel-core → parcel-dash → parcel → avarias-dash → avarias → reports →
+piso-dash → piso → receb → updater → admin →
+regional-core → regional → regional-views → consol → hselanc → lanc → reunioes → tour → visao-dash → app`
 
 No celular, `scripts/build-mobile.js` injeta logo depois de `config.js`: `oauth-config.js` (gerado), `parcel-spx.js`,
 `mobile-api.js`. Cada módulo é um IIFE que expõe um objeto global (`window.Base`, `window.Central`, `window.Piso`…).
@@ -129,22 +130,27 @@ No celular, `scripts/build-mobile.js` injeta logo depois de `config.js`: `oauth-
 | js/parcel-spx.js | 175 | Chamadas ao SPX, ritmo anti-robô, leitura do cURL |
 | js/regional-core.js | 255 | Leitura das colagens dos painéis regionais |
 | **js/ — casca e telas** | | |
-| js/app.js | 1407 | Casca: abertura, menu, período, dashboards, TV, configurações |
+| js/app.js | 1375 | Casca: abertura, menu, período, dashboards, TV, configurações |
 | js/reports.js | 698 | Reports de turno |
 | js/lanc.js | 368 | Lançar indicadores |
 | js/hselanc.js | 193 | HSE do mês |
 | js/receb.js | 428 | Recebimento por hora |
-| js/piso.js | 2019 | Mapa de piso, rodízio, intervalos, Erros de piso, kiosk |
-| js/parcel.js | 942 | Tela do Parcel |
+| js/piso.js | 1881 | Mapa de piso, rodízio, intervalos, Erros de piso, kiosk |
+| js/parcel.js | 890 | Tela do Parcel |
+| js/parcel-dash.js | 102 | Gráficos do Parcel (relatório, rastreio, histórico) |
+| js/avarias-dash.js | 70 | Dashboard das Avarias |
+| js/piso-dash.js | 131 | Dashboard do Mapa de piso |
 | js/audit.js | 614 | Audit de gestão |
-| js/avarias.js | 427 | Avarias |
+| js/avarias.js | 374 | Avarias |
 | js/admin.js | 431 | Usuários e hubs |
 | js/regional.js | 191 | Colar painéis regionais |
 | js/regional-views.js | 465 | Telas dos painéis regionais |
 | js/consol.js | 111 | Consolidado dos hubs |
-| js/reunioes.js | 463 | Reuniões |
+| js/reunioes.js | 614 | Reuniões |
 | **js/ — apoio** | | |
-| js/charts.js | 159 | Chart.js, `esc`, `fmt` |
+| js/charts.js | 160 | Chart.js, `esc`, `fmt` |
+| js/visao-dash.js | 154 | Visão geral abaixo dos cards: metas dia a dia, gráficos, resumo por área |
+| js/estrat.js | 211 | Estratificação dos dashboards: filtros por clique, tabela cruzada, rankings, período anterior |
 | js/tour.js | 543 | Passo a passo guiado |
 | js/help.js | 54 | "?" explicativos |
 | js/updater.js | 121 | Janela de atualização (desktop e Android) |
@@ -152,8 +158,8 @@ No celular, `scripts/build-mobile.js` injeta logo depois de `config.js`: `oauth-
 | js/spx-session.js | 59 | Botão/diálogo da sessão SPX |
 | js/ui-confirm.js | 22 | Confirmação dentro do app |
 | **Outros** | | |
-| index.html | 358 | Estrutura, CSP, ordem dos scripts |
-| css/style.css | 1521 | Todo o estilo |
+| index.html | 364 | Estrutura, CSP, ordem dos scripts |
+| css/style.css | 1641 | Todo o estilo |
 | scripts/*.js | 88 | set-version, build-mobile, check-oauth, serve |
 | test/*.test.js | 1018 | Testes (`node --test`) + test/fixtures/ |
 | loadtest/ | 163 | k6 + mock da Sheets API (README, RESULTADOS) |
@@ -567,7 +573,12 @@ ISO), e às vezes `model()`, `sub`, `status`, `meta`, `setDayIso`, `setPeriodIso
   vermelho = abaixo **com** diaristas. PHD semanal = semana seg–dom, Σpacotes ÷ Σpessoas.
 - Visão geral: Volume recebido (dd/mm) + aderência; Volume no período; Packed XPT; HC presente + %ABS; PHD; Rotas+SPR;
   DS; DS D0; Inventário TDP (% com 3+ dias); Macro Aging T1; On Hold; + cards regionais (`RegionalViews.overview`);
-  gráficos e "Resumo do período" (equivalente ao Acumulado Mês da guia Gerencial).
+  abaixo dos cards, `js/visao-dash.js` (`window.VisaoDash`, regras testadas em `test/visao.test.js`):
+  - **Metas dia a dia**: % do projetado, % ABS, PHD, DS e DS D0 contra `METAS` (por semana acima de 31 dias, por mês acima de
+    120). O valor mostrado nunca arredonda a favor: 97,96% de DS aparece 97,9 em vermelho.
+  - **Resumo do período** por área (equivale ao Acumulado Mês da guia Gerencial). Indicador novo = uma linha em `metrics()`.
+  - **vs. anterior**: período anterior do mesmo tamanho; o que soma compara pela média por dia lançado; percentual em
+    pontos (p.p.). Some se o período anterior tiver menos da metade dos dias lançados do atual.
 - Reversa: "Avarias por 10 mil recebidos" = (Avaria HUB + SOC) ÷ volume × 10 000 (XPT fica de fora).
 - Inventário: "3+ dias" = soma das faixas aging 2..4; toggle Macro Aging T1/T3.
 - HSE: um mês por vez (padrão mês atual); "realizado/ok/concluído" = feito.
@@ -705,7 +716,7 @@ map = { layout, versions: [{ from: 'HH:MM'|'', tipo: ''|'intervalo'|'volta', slo
   esvazia uma função de uma vez; **um intervalo por pessoa por dia** (todos os turnos).
 - Nomes: comparação sem "[ops123]", sem matrícula (GN/SPXBR), sem acento, maiúsculas (`nk`/`canon`); sugestões vêm do
   HSE do mês; o mapa grava o nome como texto.
-- **Dashboard dos mapas**: quem fez cada função no período, diaristas, intervalos, cobertura; **Rodízio %** = pessoas
+- **Dashboard dos mapas** (js/piso-dash.js; recebe as regras do mapa em `k`): quem fez cada função no período, diaristas, intervalos, cobertura; **Rodízio %** = pessoas
   que começaram o turno numa função diferente da do início do mesmo turno no dia anterior.
 
 **Erros de piso** (guia ErrosPiso por ID; categorias `CATS`: Sorting, Etiquetagem, XPT, Backlog, Não recebido):
@@ -816,8 +827,19 @@ Créditos: Flavio Costa. Sub-abas: Registrar · Histórico · Dashboard (`hub.av
   sessão) salva com responsável **pendente**; "Buscar responsáveis" completa depois.
 - "Manter origem, tipo e setor" agiliza registros em sequência (Enter salva).
 - Registro não usa o filtro de período; Histórico (50 por página, busca, CSV) e Dashboard usam.
-- Dashboard: filtros origem/tipo/setor/colaborador (salvos), abertas × concluídas, por dia, rankings.
+- Dashboard (js/avarias-dash.js, 7.8.1): filtros em `hub.avarias` → `dash`. Taxa por 10 mil = Hub + SOC ÷ volume, só nos
+  dias com volume lançado. Em aberto há mais de `LATE_DAYS` (7) dias = atrasada.
 - Alimenta a sugestão de Avaria HUB/SOC/XPT em Lançar indicadores (contagem do dia por origem).
+
+#### 7.8.1 Estratificação — [js/estrat.js](js/estrat.js) (`window.Estrat`)
+
+Usada em Avarias, Parcel (3 sub-abas) e Mapa de piso. Regras sem tela (`filter`, `rank`, `pareto`, `cross`, `buckets`,
+`prevRange`, `prevList`) testadas em `test/estrat.test.js`.
+- **Dimensão** = `{k, l, get, order?, fixed?, empty?, show?, colors?}`. Campo novo num dashboard = uma linha na lista `dims` dele.
+- Cada tela chama `register(id, {store, redraw})`; `store` = `{f, row, col, cor, pct}`, salvo nas preferências da tela
+  (`hub.avarias`, `hub.parcel`, `hub.piso` → `dash`). No relatório do Parcel, o clique muda os filtros de coluna da tabela.
+- Evolução: até 31 dias por dia, até 120 por semana, acima por mês. Período anterior só com histórico que cubra ele inteiro.
+- Mapa de piso conta **pessoa-turno distinta** (`uid`): quem fez duas funções aparece nas duas e uma vez no total.
 
 ### 7.9 Usuários e hubs (Administração) — [js/admin.js](js/admin.js) (`window.Admin`)
 
@@ -884,10 +906,21 @@ Guia Reunioes (equipe toda); sem planilha, `hub.reunioes` no aparelho. Testes: `
 - **Catálogo** (`CATALOG`): `{key, area, label, fmt, agg, meta}` — `agg`: `sum` · `avg` · `last` · função própria
   (ponderada, ex.: PHD = volume ÷ (pessoas + DW); aderência = real ÷ projetado; %ABS = abs ÷ presentes).
   Áreas: Recebimento, HC & PHD, Transporte, Inventário, Reversa. `meta(M)` → `{v, dir: 'min'|'max'}` vindo de `METAS`.
+- **Painéis regionais e HSE** no catálogo: gerados de `RegionalViews.FX` (nome, formato, direção, meta), só oferecidos com a
+  Central ligada; valores por `Base.indicadorGet` (guia Indicadores do hub), não pelo modelo. Estoques valem pelo último
+  dia, Auto Add em pacotes soma, o resto é média simples dos dias. Meta = a mais recente colada até o fim do período
+  (busca 60 dias); sem meta colada, não acusa "fora da meta".
+- **HSE é semanal** (gravado no domingo; `weeks()`): entram as semanas que tocam o período; sem nenhuma, vale a mais
+  recente. O gráfico mostra até 12 semanas e a comparação é com a semana anterior. OPA soma as semanas.
 - Para **adicionar indicador**: uma linha no catálogo com o caminho do modelo (`MODEL_SERIES`).
 - Apresentação: tabela dia a dia, um gráfico SVG próprio por indicador (sem Chart.js; meta tracejada, dias fora da meta
   em vermelho, rótulos só no maior/menor/último), variação ▲▼ contra o período anterior de mesmo tamanho, modo tela
-  cheia (← → espaço, Esc).
+  cheia (← → espaço, Home/End, Esc, arrastar no celular).
+- **Modo apresentação** (`present()`, classes `ap-`; `rs-` é dos reports): capa, resumo, um slide por indicador e a tabela
+  (some com um dia só). Tudo é medido em `--u` (1/160 da largura ou 1/90 da altura), igual em `unit()` e no CSS. Com menos
+  de 4 dias, o gráfico mostra `CTX_DAYS` (14) dias, os anteriores mais claros; se eles
+  quase não têm lançamento, os últimos 14 dias com dado em até `CTX_BACK` (90). Com até `FEW_POINTS` (3) valores, em vez
+  do gráfico aparecem barras deitadas comparando os dias com a meta (`fewBars`); um valor só e sem meta, o slide é o número (`ap-solo`).
 
 ## 8. Módulos de apoio
 
@@ -905,7 +938,7 @@ Guia Reunioes (equipe toda); sem planilha, `hub.reunioes` no aparelho. Testes: `
 ## 9. Testes, scripts e convenções
 
 **Como validar uma mudança** (não há lint nem typecheck configurados no projeto):
-1. `npm test` — sempre (58 testes, cerca de 5 s; Node 24 local: `export ASDF_NODEJS_VERSION=24.2.0`).
+1. `npm test` — sempre (87 testes, cerca de 5 s; Node 24 local: `export ASDF_NODEJS_VERSION=24.2.0`).
 2. Mudou tela/CSS: abrir o app (`npm start`) ou o navegador em modo demonstração (`node scripts/serve.js`) e ver a tela.
 3. Mudou guias/colunas: abrir o app numa planilha de teste e ver se `ensureTabs` criou o cabeçalho. **Nunca testar em
    planilha de produção nem nas `READ_ONLY_SHEETS`.**
@@ -921,7 +954,9 @@ Guia Reunioes (equipe toda); sem planilha, `hub.reunioes` no aparelho. Testes: `
 | test/parcel.test.js | 35 | parcel-core (extract, AT, avaria, destino, receiver, janela, firstReceipt), parseCurl/ritmo/WFM do SPX **e também** mapa de piso (vagas, versões, correção, merge, auditoria por rota, XPT), recebimento por hora (horas, previsão, janela), sugestões do Lançar, noshow do Audit, carga do base.js |
 | test/mobile-spx.test.js | 4 | SPX via CapacitorHttp (sessão, POST, 302, tempo esgotado) |
 | test/regional.test.js | 7 | colagens reais de cada painel (fixtures em test/fixtures/regional/) |
-| test/reunioes.test.js | 2 | períodos padrão e agregação |
+| test/visao.test.js | 4 | resumo da Visão geral, período anterior, metas por dia e por semana |
+| test/estrat.test.js | 5 | filtros, tabela cruzada, contagem distinta, períodos, dashboard do mapa |
+| test/reunioes.test.js | 6 | períodos padrão, agregação, painéis regionais, HSE semanal, tempo e horário |
 
 Os módulos de tela são testados carregando o arquivo com `window`/`document` falsos (ver o topo de cada teste).
 Sem testes: rodízio e intervalos do piso, `respFor` dos erros, chunks/fila do base.js, `turnoDay/sDay` do receb, reports.
@@ -998,10 +1033,10 @@ Projeto `ios/` e o script `mobile:ios` sem uso conhecido. Testes de exemplo do C
 
 | Arquivo | Linhas | Sugestão |
 |---|---:|---|
-| js/piso.js | 2019 | `piso-core.js` (versões, merge, respFor, rodízio, intervalos — testável) + telas (mapa, quadro, erros, kiosk, dashboard) |
-| js/app.js | 1407 | separar dashboards (`render*`) da casca (abertura, menu, período) |
-| js/parcel.js | 942 | separar leitor de .xlsx/CSV e o report diário |
-| css/style.css | 1521 | ok para CSS único; separar por tela se crescer |
+| js/piso.js | 1881 | `piso-core.js` (versões, merge, respFor, rodízio, intervalos — testável) + telas (mapa, quadro, erros, kiosk, dashboard) |
+| js/app.js | 1375 | separar dashboards (`render*`) da casca (abertura, menu, período) |
+| js/parcel.js | 890 | separar leitor de .xlsx/CSV e o report diário |
+| css/style.css | 1641 | ok para CSS único; separar por tela se crescer |
 | test/parcel.test.js | 663 | contém testes de piso, receb, lanc, audit, base: separar por módulo |
 
 ### 10.5 Segurança e privacidade

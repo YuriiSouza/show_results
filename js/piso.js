@@ -1201,15 +1201,10 @@ window.Piso = (() => {
   }
 
   async function onMapaClick(e) {
-    const t = e.target.closest('[data-pz],[data-pz-ver],[data-pz-modo],[data-tl],[data-xrm],[data-baj],[data-rt-sug],[data-lock],[data-pz-pick],[data-pz-rm],[data-pz-clear],[data-bf],[data-bcard],[data-brm],[data-bpick],[data-bdw],[data-bto],[data-bclear],[data-pz-view],[data-board-toggle],[data-legacy-toggle],[data-pd-t],[data-pd-f]');
+    const t = e.target.closest('[data-pz],[data-pz-ver],[data-pz-modo],[data-tl],[data-xrm],[data-baj],[data-rt-sug],[data-lock],[data-pz-pick],[data-pz-rm],[data-pz-clear],[data-bf],[data-bcard],[data-brm],[data-bpick],[data-bdw],[data-bto],[data-bclear],[data-pz-view],[data-board-toggle],[data-legacy-toggle]');
     if (!t) return;
     const d = t.dataset;
     if (d.lock) { if (!st.locks.delete(d.lock)) st.locks.add(d.lock); t.classList.toggle('on', st.locks.has(d.lock)); t.textContent = st.locks.has(d.lock) ? '🔒' : '🔓'; return; }
-    if (d.pdT || d.pdF) {
-      const key = d.pdT ? 'dTurnos' : 'dFuncs', val = d.pdT || d.pdF, set = new Set(Array.isArray(ls[key]) ? ls[key] : []);
-      if (val === 'all') set.clear(); else if (!set.delete(val)) set.add(val);
-      ls[key] = [...set]; lsSave(); drawMapaDash(); return;
-    }
     if (d.pzView) { ls.mview = d.pzView; lsSave(); drawMapa(); return; }
     if (d.pzClear) { clearArea(d.pzClear); return; }
     if (d.boardToggle) { st.boardOpen = !st.boardOpen; drawMapa(); return; }
@@ -1486,13 +1481,6 @@ window.Piso = (() => {
       </div>`;
   }
 
-  // Volume recebido por dia (planilhas conectadas), para a taxa de erros por mil pacotes.
-  function volumeByIso() {
-    const m = ui.model(), out = new Map();
-    if (!m || !m.dates) return out;
-    m.dates.forEach((d, i) => { const v = m.rec && m.rec.total ? m.rec.total[i] : null; if (v) out.set(d.split('/').reverse().join('-'), v); });
-    return out;
-  }
   // Nome curto para gráficos: primeiro e último nome (sem "da", "de", "dos"…). O nome completo fica nas tabelas.
   const top10 = arr => { const h = arr.slice(0, 10), r = arr.slice(10).reduce((s, [, n]) => s + n, 0); return r ? [...h, ['Outros', r]] : h; };
 
@@ -1519,7 +1507,7 @@ window.Piso = (() => {
     }));
     const rows = [...ppl.values()].sort((a, b) => (b.sort + b.etiq + b.xpt) - (a.sort + a.etiq + a.xpt) || a.nome.localeCompare(b.nome, 'pt-BR'));
     const days = [...new Set(list.map(x => x.date))].sort();
-    const vol = volumeByIso();
+    const vol = U.volumeByIso(ui.model());   // para a taxa de erros por mil pacotes
     const volPer = days.reduce((s2, d) => s2 + (vol.get(d) || 0), 0);
     const comResp = list.filter(x => ['sort', 'etiq', 'xpt'].includes(catOf(x)) && x.resp.length).length;
     const resolviveis = list.filter(x => ['sort', 'etiq', 'xpt'].includes(catOf(x))).length;
@@ -1580,134 +1568,14 @@ window.Piso = (() => {
   }
 
   // ---------- Dashboard dos mapas salvos ----------
-  // Para cada mapa salvo no período: quem fez cada função (vagas de todas as mudanças + quadro do 2º Sorting/Auditoria),
-  // diaristas, intervalos e cobertura das vagas.
-  function mapaFacts(r) {
-    const funcs = new Map(), first = new Map();
-    let dw = 0, intv = new Set();
-    const add = (name, f) => {
-      if (!name || f === 'int') return;
-      if (isDw(name)) return;
-      const k = nk(name);
-      if (!funcs.has(k)) funcs.set(k, { n: name, f: new Set() });
-      funcs.get(k).f.add(f);
-      if (!first.has(k)) first.set(k, f);
-    };
-    sortedVers(r.map).forEach(v => {
-      Object.entries(v.slots || {}).forEach(([k, n]) => { if (k.startsWith('int.')) { if (n) intv.add(nk(n)); } else add(n, funcOf(k)); });
-      dw = Math.max(dw, Object.values(v.slots || {}).filter(n => n && isDw(n)).length);
-    });
-    const b = r.map.board || {};
-    ['s2', 'aud'].forEach(f => (b[f] || []).forEach(e => {
-      if (e.to === 'int') intv.add(nk(e.n));
-      else if (e.to && e.to !== 'pool') add(e.n, f);
-    }));
-    const dwBoard = new Set(['s2', 'aud'].flatMap(f => (b[f] || []).filter(e => isDw(e.n)).map(e => nk(e.n))));
-    const v0 = r.map.versions[0] || { slots: {} };
-    const cover = {};
-    slotsOf(r.map.layout && r.map.layout.mesas ? r.map.layout : DEFAULT_LAYOUT, v0).forEach(sl => { if (sl.func === 's2' || sl.func === 'aud') return; const c = cover[sl.func] || (cover[sl.func] = [0, 0]); c[1]++; if (v0.slots[sl.key]) c[0]++; });
-    return { funcs, first, dw: dw + dwBoard.size, intv, cover };
-  }
-  // Função de cada pessoa no início do turno: vagas da mudança "Início" + onde estava no quadro do 2º Sorting /
-  // Auditoria no primeiro horário com movimento (o "Disponíveis" não conta como função).
-  function startFuncs(r) {
-    const out = new Map();
-    const v0 = sortedVers(r.map)[0] || { slots: {} };
-    Object.entries(v0.slots || {}).forEach(([k, n]) => { const f = funcOf(k); if (n && f !== 'int' && !isDw(n) && !out.has(nk(n))) out.set(nk(n), f); });
-    const b = r.map.board || {};
-    ['s2', 'aud'].forEach(f => {
-      const ev = b[f] || [];
-      if (!ev.length) return;
-      const t0 = ev.map(e => e.t || '').sort()[0];
-      bStateAt(ev, t0).forEach((x, k) => { if (x.to && x.to !== 'pool' && x.to !== 'int' && !isDw(x.n) && !out.has(k)) out.set(k, f); });
-    });
-    return out;
-  }
+  // Fica em js/piso-dash.js; aqui só as regras do mapa que ele usa. Filtros em hub.piso (dash).
   function drawMapaDash() {
     const el = $('pzDash');
     if (!el) return;
     if (!baseOn()) { el.innerHTML = ui.empty('O dashboard usa os mapas salvos na planilha-base: entre com a conta Google.'); return; }
-    const rg = ui.range();
-    const FL = ['ind', 'rec', 'sort', 's2', 'aud', 'desc', 'xpt', 's5', 'gaio'];
-    // Filtros do dashboard (vários ao mesmo tempo; nenhum = todos), salvos no aparelho.
-    const fT = new Set(Array.isArray(ls.dTurnos) ? ls.dTurnos : []), fF = new Set(Array.isArray(ls.dFuncs) ? ls.dFuncs : []);
-    const inPer = B().mapaList().filter(r => r.date >= rg.from && r.date <= rg.to && r.map);
-    const per = rg.from === rg.to ? brShort(rg.from) : `${brShort(rg.from)} a ${brShort(rg.to)}`;
-    const chip = (attr, k, label, on, n) => `<button class="chip ${on ? 'active' : ''}" ${attr}="${k}">${label}${n != null ? ` <b>${n}</b>` : ''}</button>`;
-    const filtros = `<div class="pc-filters pd-filters">
-        <span class="pd-flabel">Turno</span>${chip('data-pd-t', 'all', 'Todos', !fT.size)}${TURNOS.map(t => chip('data-pd-t', t, t, fT.has(t), inPer.filter(r => r.turno === t).length)).join('')}
-        <span class="pd-flabel">Função</span>${chip('data-pd-f', 'all', 'Todas', !fF.size)}${FL.map(f => chip('data-pd-f', f, FUNCS[f], fF.has(f))).join('')}
-      </div>`;
-    const recs = inPer.filter(r => !fT.size || fT.has(r.turno));
-    if (!recs.length) { el.innerHTML = filtros + ui.empty(inPer.length ? 'Nenhum mapa salvo para os turnos escolhidos no período.' : `Nenhum mapa salvo em ${per}. Mude o período no filtro do topo.`); return; }
-    // Filtro de função: só conta quem fez alguma das funções escolhidas (e só essas funções).
-    const facts = recs.map(r => ({ r, ...mapaFacts(r) })).map(fa => {
-      if (!fF.size) return fa;
-      const funcs = new Map();
-      fa.funcs.forEach((v, k) => { const f = new Set([...v.f].filter(x => fF.has(x))); if (f.size) funcs.set(k, { n: v.n, f }); });
-      return { ...fa, funcs, intv: new Set([...fa.intv].filter(k => funcs.has(k))) };
-    });
-    // Pessoa × função (turnos em cada função).
-    const ppl = new Map();
-    facts.forEach(fa => fa.funcs.forEach((v, k) => {
-      const o = ppl.get(k) || { nome: v.n, turnos: 0, f: {}, int: 0 };
-      o.turnos++; v.f.forEach(f => { o.f[f] = (o.f[f] || 0) + 1; }); if (fa.intv.has(k)) o.int++;
-      ppl.set(k, o);
-    }));
-    const rows = [...ppl.values()].map(o => { const fs = Object.entries(o.f).sort((a, b) => b[1] - a[1]); return { ...o, poli: fs.length, main: fs[0] ? fs[0][0] : '', mainPct: fs[0] ? fs[0][1] / o.turnos : 0 }; })
-      .sort((a, b) => b.turnos - a.turnos || a.nome.localeCompare(b.nome, 'pt-BR'));
-    // Rodízio: função de cada pessoa no INÍCIO do turno comparada com o início do mesmo turno no dia anterior
-    // (o mapa do dia anterior pode estar fora do período do filtro; sem mapa no dia anterior, o dia não entra).
-    let comp = 0, mudou = 0;
-    const prevIso = iso => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
-    const allMaps = B().mapaList();
-    facts.forEach(fa => {
-      const prev = allMaps.find(r => r.turno === fa.r.turno && r.date === prevIso(fa.r.date) && r.map);
-      if (!prev) return;
-      const a = startFuncs(prev), b = startFuncs(fa.r);
-      b.forEach((f, k) => { const p = a.get(k); if (p && (!fF.size || fF.has(f) || fF.has(p))) { comp++; if (p !== f) mudou++; } });
-    });
-    const dates = [...new Set(recs.map(r => r.date))].sort();
-    const perFuncDay = f => dates.map(d => facts.filter(fa => fa.r.date === d).reduce((s2, fa) => s2 + [...fa.funcs.values()].filter(v => v.f.has(f)).length, 0) || null);
-    const pessoasTurno = facts.map(fa => fa.funcs.size);
-    const media = pessoasTurno.reduce((a, b) => a + b, 0) / facts.length;
-    const intTotal = facts.reduce((s2, fa) => s2 + fa.intv.size, 0), dwTotal = facts.reduce((s2, fa) => s2 + fa.dw, 0);
-    const cover = {};
-    facts.forEach(fa => Object.entries(fa.cover).forEach(([f, [a, b]]) => { const c = cover[f] || (cover[f] = [0, 0]); c[0] += a; c[1] += b; }));
-    const moves = {};
-    recs.forEach(r => ['s2', 'aud'].forEach(f => ((r.map.board || {})[f] || []).forEach(e => { if (e.to && e.to !== 'pool' && e.to !== 'int') moves[e.to] = (moves[e.to] || 0) + 1; })));
-    const letras = Object.keys(moves).sort();
-    const nSingle = rows.filter(o => o.poli === 1 && o.turnos >= 3).length;
-    el.innerHTML = filtros + `<div class="kpis">${[
-        ui.kpi('Turnos com mapa', H.fmt.int(recs.length), [`<span>${dates.length} dia(s) · ${per}</span>`]),
-        ui.kpi('Pessoas diferentes', H.fmt.int(rows.length), [`<span>média de ${H.fmt.dec(media, 1)} por turno</span>`]),
-        ui.kpi('Rodízio', comp ? H.fmt.pct(mudou / comp, 0) : '—', [comp ? `<span>começaram o turno numa função diferente da do início do mesmo turno no dia anterior (${mudou}/${comp})</span>` : '<span>precisa do mapa do mesmo turno no dia anterior</span>']),
-        ui.kpi('Polivalência', rows.length ? H.fmt.dec(rows.reduce((a, o) => a + o.poli, 0) / rows.length, 1) : '—', [`<span>funções diferentes por pessoa${nSingle ? ` · ${nSingle} sempre na mesma (3+ turnos)` : ''}</span>`]),
-        ui.kpi('Diaristas', H.fmt.int(dwTotal), [`<span>média de ${H.fmt.dec(dwTotal / facts.length, 1)} por turno</span>`]),
-        ui.kpi('Intervalos registrados', H.fmt.int(intTotal), [`<span>${H.fmt.pct(intTotal / Math.max(1, pessoasTurno.reduce((a, b) => a + b, 0)), 0)} das pessoas-turno</span>`]),
-      ].join('')}</div>
-      <div class="grid">
-        ${ui.card('pdCh1', 'Pessoas por função por dia', 'Soma dos turnos do dia (cada pessoa conta uma vez em cada função que fez)', { w: 8 })}
-        ${ui.card('pdCh2', 'Pessoas por turno', 'Média de pessoas em função', { w: 4 })}
-        ${ui.card('pdCh3', 'Cobertura das vagas', 'Vagas preenchidas no início do turno, por função', { w: 6 })}
-        ${ui.card('pdCh4', 'Movimentos no quadro por letra', '2º Sorting e Auditoria', { w: 6 })}
-        ${ui.card('', 'Pessoas × funções', `${rows.length} pessoa(s) · turnos em cada função no período`, { w: 12,
-          tools: '<input class="search" id="pdQ" type="search" placeholder="Buscar pessoa…">',
-          body: `<div class="table-wrap"><table class="pc-table pd-matrix"><thead><tr><th class="left">Pessoa</th><th>Turnos</th>${FL.map(f => `<th>${esc(FUNCS[f])}</th>`).join('')}<th>Funções</th><th class="left">Mais frequente</th><th>Intervalos</th></tr></thead><tbody>
-            ${rows.map(o => `<tr data-pdrow="${esc(nk(o.nome))}"><td class="left">${esc(o.nome)}</td><td><b>${o.turnos}</b></td>
-              ${FL.map(f => `<td class="${o.f[f] ? 'pd-on' : 'muted'}">${o.f[f] || '·'}</td>`).join('')}
-              <td>${o.poli}</td><td class="left">${o.main ? `${esc(FUNCS[o.main])} <span class="muted small">${H.fmt.pct(o.mainPct, 0)}</span>` : '—'}</td><td>${o.int || '·'}</td></tr>`).join('')}
-          </tbody></table></div>` })}
-      </div>`;
-    const pal = [H.color(1), H.color(2), H.color(3), H.color(4), H.color(5), H.css('--good'), H.css('--warn'), H.css('--muted')];
-    H.render('pdCh1', { labels: dates.map(H.dayLabel), stacked: true, totals: true, datasets: FL.map((f, i) => H.bar(FUNCS[f], perFuncDay(f), pal[i])).filter((d, i) => (!fF.size || fF.has(FL[i])) && d.data.some(Boolean)) });
-    const tt = TURNOS.filter(t => facts.some(fa => fa.r.turno === t));
-    H.render('pdCh2', { labels: tt, legend: false, datasets: [H.bar('Pessoas', tt.map(t => { const fs = facts.filter(fa => fa.r.turno === t); return +(fs.reduce((a, fa) => a + fa.funcs.size, 0) / fs.length).toFixed(1); }), H.color(2))] });
-    const cf = Object.keys(cover).filter(f => cover[f][1] && (!fF.size || fF.has(f)));
-    H.render('pdCh3', { labels: cf.map(f => FUNCS[f]), legend: false, yFormat: v => H.fmt.pct(v, 0), yMax: 1, datasets: [H.bar('Preenchidas', cf.map(f => +(cover[f][0] / cover[f][1]).toFixed(3)), H.color(3))] });
-    H.render('pdCh4', { labels: letras, legend: false, datasets: [H.bar('Movimentos', letras.map(l => moves[l]), H.color(1))] });
-    const q = $('pdQ');
-    if (q) q.addEventListener('input', e => { const k = nk(e.target.value); document.querySelectorAll('[data-pdrow]').forEach(tr => { tr.hidden = !!k && !tr.dataset.pdrow.includes(k); }); });
+    ls.dash = ls.dash || {};
+    window.PisoDash.draw({ ui, el, maps: B().mapaList(), store: ls.dash, redraw: () => { lsSave(); drawMapaDash(); },
+      k: { FUNCS, DEFAULT_LAYOUT, nk, isDw, funcOf, sortedVers, slotsOf, bStateAt } });
   }
 
   // Texto da busca no SPX (vai para a observação do erro).
@@ -2008,6 +1876,6 @@ window.Piso = (() => {
       return true;
     },
     // Para testes.
-    _: { nk, sameName, slotsOf, versionAt, parseLetras, slotDesc, bancadaNo, isDw, DEFAULT_LAYOUT, propagate, verDiff, xptBase, sameXpt, destsOf, mergeMaps, dividir, audRoutes, audWho, rotasDe, faixaLetra, totalRotas, parseRota },
+    _: { nk, sameName, slotsOf, versionAt, parseLetras, slotDesc, bancadaNo, isDw, DEFAULT_LAYOUT, propagate, verDiff, xptBase, sameXpt, destsOf, FUNCS, funcOf, sortedVers, bStateAt, mergeMaps, dividir, audRoutes, audWho, rotasDe, faixaLetra, totalRotas, parseRota },
   };
 })();

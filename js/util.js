@@ -68,6 +68,12 @@ const Util = (() => {
   };
 
   // ---------- Textos ----------
+  /** Volume recebido por dia (modelo das telas): Map AAAA-MM-DD -> pacotes; dia sem lançamento ou zerado fica de fora. */
+  const volumeByIso = m => {
+    const out = new Map();
+    if (m && m.dates) m.dates.forEach((d, i) => { const v = m.rec && m.rec.total ? m.rec.total[i] : null; if (v) out.set(d.split('/').reverse().join('-'), v); });
+    return out;
+  };
   /** Nome curto para gráficos: "Ana Maria da Silva" -> "Ana Silva" (ignora da/de/do/das/dos/e). */
   const shortName = n => {
     const t = String(n || '').trim().split(/\s+/).filter(w => w && !/^(d[aeo]s?|e)$/i.test(w));
@@ -112,7 +118,7 @@ const Util = (() => {
     TZ, TZ_OFFSET_H, MESES, MESES_CURTOS, DIAS_SEMANA, todayIso, addDays, brDate, brShort, tsAt,
     TURNOS, NIGHT_FROM_H, isNightStart, crossesMidnight, janTxt,
     readJson, writeJson, removeKey, screenPrefs, readText, writeText, prefs, latestBy,
-    shortName, countBy, escHtml, options, cleanErr, csvCell, csv, download,
+    shortName, countBy, volumeByIso, escHtml, options, cleanErr, csvCell, csv, download,
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Util;
