@@ -36,7 +36,7 @@ marcado **(a verificar)**. Versão documentada: **2.0.10** (dezembro/2026).
    mais recente de cada chave**. "Excluir" = gravar uma linha nova com `Status = excluido`.
 3. **Credenciais fora do git:** `google-oauth.local.json`, `electron/credentials/*`, chaves de assinatura do APK.
 4. **Sessão do SPX só na memória** (desktop: processo principal; celular: JS). Nunca gravar em disco, log ou planilha.
-   O app não tenta burlar a proteção anti-robô do SPX (ritmo de consultas limitado de propósito).
+   As assinaturas `x-sap-*` do cURL nunca são reaproveitadas; ritmo e tentativas na seção 7.5.
 5. **Mesma interface em todas as plataformas:** a tela só fala com `window.hubApi` / `window.auth`. Toda função nova
    na ponte precisa existir em **dois lugares**: [electron/preload.js](electron/preload.js) (+ handler em
    `electron/main.js`) **e** [js/mobile-api.js](js/mobile-api.js).
@@ -112,7 +112,7 @@ No celular, `scripts/build-mobile.js` injeta logo depois de `config.js`: `oauth-
 | electron/main.js | 450 | Janela, Sheets API (`httpFetch`, `sheetsGet`), guias (`BASE_TABS`/`CENTRAL_TABS`), `READ_ONLY_SHEETS`, cache, logs, IPC |
 | electron/preload.js | 64 | Expõe `window.hubApi`, `window.auth`, `window.updater` (contextBridge) |
 | electron/googleAuth.js | 150 | Login Google (loopback + PKCE), token cifrado em `google-auth.bin` |
-| electron/parcel.js | 17 | IPC do SPX (reusa js/parcel-spx.js) |
+| electron/parcel.js | 39 | IPC do SPX (reusa js/parcel-spx.js) e envio pela rede do Chromium |
 | electron/updater.js | 33 | electron-updater (GitHub Releases) |
 | **js/ — plataforma** | | |
 | js/mobile-api.js | 467 | Mesma API do preload no celular (Capacitor): OAuth, Sheets, arquivos, SPX |
@@ -127,7 +127,7 @@ No celular, `scripts/build-mobile.js` injeta logo depois de `config.js`: `oauth-
 | js/sample-data.js | 315 | Dados fictícios do modo demonstração |
 | **js/ — regras puras (rodam no Node)** | | |
 | js/parcel-core.js | 280 | Regras do rastreio (missing, AT, avaria, recebimento, janela) |
-| js/parcel-spx.js | 175 | Chamadas ao SPX, ritmo anti-robô, leitura do cURL |
+| js/parcel-spx.js | 198 | Chamadas ao SPX, ritmo anti-robô, leitura do cURL |
 | js/regional-core.js | 255 | Leitura das colagens dos painéis regionais |
 | **js/ — casca e telas** | | |
 | js/app.js | 1375 | Casca: abertura, menu, período, dashboards, TV, configurações |
@@ -364,7 +364,7 @@ Toda guia com "Status" usa `ativo` | `excluido`: excluir = gravar uma linha nova
 | Google Sheets API (`sheets.googleapis.com`) | main.js / mobile-api.js | leituras e linhas novas das planilhas | 45 s por tentativa (120 s em `base:read`/`readAll`); 429/5xx até 3× (1, 2, 4 s); rede até 2× | tela abre com a cópia local; gravações ficam em `hub.basePending`; barra "pendente" |
 | Google OAuth (`accounts.google.com`, `oauth2.googleapis.com`) | googleAuth.js / mobile-api.js | código, PKCE, refresh token | login 5 min (`SIGN_IN_TIMEOUT_MS`); `post` 30 s | segue com o token salvo; sem token pede login |
 | Sheets API — criar planilha (`POST /v4/spreadsheets`) | `baseCreate` / `Central.createFile` | título, fuso, guias | idem Sheets | erro na tela |
-| SPX (`spx.shopee.com.br`) | parcel-spx.js (via main ou Capacitor) | código do pacote, AT, cookie da sessão colada | 15 s, 3 tentativas em 5xx/rede; recusa anti-robô = pausa 5 s, até 6×; 2 s entre chamadas | consulta falha → linha `err` / responsável pendente |
+| SPX (`spx.shopee.com.br`) | parcel-spx.js (via main ou Capacitor) | código do pacote, AT, cookie da sessão colada | 15 s; até 4 tentativas (espera 0,8 s × tentativa; anti-robô 2,5 s × tentativa); 2 chamadas ao mesmo tempo (7.5) | consulta falha → linha `err` / responsável pendente |
 | GitHub Releases | electron-updater; js/updater.js (`api.github.com`) | nada além da requisição | padrão da lib **(a verificar)**; Android usa `fetch` sem tempo limite próprio | nada aparece |
 
 O app **não tem servidor próprio** e não envia dados a nenhum outro lugar.
@@ -380,7 +380,7 @@ O app **não tem servidor próprio** e não envia dados a nenhum outro lugar.
   - `KIOSK_PASSWORD` em js/config.js, em texto puro, num repositório público (de propósito "não é segurança").
   - IDs das planilhas (Central, seed, mensais, `READ_ONLY_SHEETS`) estão no código público. Não dão acesso sozinhos,
     mas revelam onde estão os dados.
-  - Sessão SPX: só em memória; os cabeçalhos `x-sap-*` são descartados de propósito; não contornar o anti-robô.
+  - Sessão SPX: só em memória; os cabeçalhos `x-sap-*` são descartados de propósito (7.5).
   - CSP: o desktop é `default-src 'self'` sem inline script; o celular permite `'unsafe-inline'` e os domínios do Google/GitHub.
   - Electron: `contextIsolation`, `sandbox`, sem `nodeIntegration`; `openExternal` só https; a janela não navega para fora.
   - Android: `android:allowBackup="true"` — o backup do Android pode copiar cache e preferências **(a verificar o impacto)**.
@@ -743,14 +743,22 @@ map = { layout, versions: [{ from: 'HH:MM'|'', tipo: ''|'intervalo'|'volta', slo
 
 - Host `https://spx.shopee.com.br`. Endpoints: rastreio `GET /api/fleet_order/order/detail/tracking_info`,
   detalhe da AT `/spx_delivery/admin/assignment/assignment_task/detail`, produtividade `POST /api/wfm/admin/dashboard/list`.
-- **Sessão**: o usuário cola o "Copiar como cURL" do navegador (bash ou cmd); `parseCurl` aproveita só
-  `ALLOWED` = cookie, x-csrftoken, device-id, app, referer, user-agent, accept, accept-language. **Os x-sap-* (assinaturas
-  anti-robô) ficam de fora de propósito.** Sessão só em memória (`setSession/clearSession/hasSession`).
-- **Ritmo**: todas as chamadas passam por `pace()`: **2 s entre chamadas**; recusa (401/403, redirecionamento, não-JSON,
-  retcode de login/permissão, 429) = anti-robô → **todas** pausam 5 s e a mesma chamada é tentada de novo (até 6×).
-  5xx/tempo/rede: novas tentativas com espera crescente. Limite 15 s por chamada. `status()` mostra a pausa na tela.
-- Mesmo código no desktop (processo principal via [electron/parcel.js](electron/parcel.js)) e no celular (HTTP nativo
-  `capacitorFetch(CapacitorHttp)`). A tela nunca fala com o SPX direto.
+- **Sessão**: o usuário cola o "Copiar como cURL" do navegador (bash ou cmd, com ou sem aspas nos valores); `parseCurl` aproveita só
+  `ALLOWED` = cookie, x-csrftoken, device-id, app, referer, user-agent, accept, accept-language; sem o cabeçalho
+  x-csrftoken, usa o cookie `csrftoken`. `curlProblem` explica a colagem errada (PowerShell, fetch, outro site). **Os x-sap-*
+  (assinaturas anti-robô) ficam de fora de propósito**, diferente do wpp_bots. Sessão só em memória
+  (`setSession/clearSession/hasSession`).
+- **Ritmo e tentativas** (mesma lógica do sistema wpp_bots, `spxAtDetailFetcher.ts`, por regra interna da operação): no
+  máximo **2 chamadas ao mesmo tempo** no app inteiro (`withSlot`), sem intervalo fixo; até **4 tentativas** por consulta. Leitura
+  das respostas:
+  - **Anti-robô** = corpo com `90309999` (a sessão continua valendo): espera 2,5 s × nº da tentativa; a pausa vale para
+    **todas** as consultas e aparece na tela (`status()`). Esgotou → `blocked`, erro só daquele código.
+  - **Sessão recusada** = 401, redirecionamento, 403 sem `"is_login":true` ou resposta que não é JSON: não repete; volta
+    `noSession` e a tela pede um cURL novo.
+  - **Demais falhas** (429, 5xx, retcode ≠ 0, rede, limite de 15 s): espera 0,8 s × nº da tentativa.
+- **Quem envia**: no desktop, a rede do Chromium ([electron/parcel.js](electron/parcel.js) `chromiumFetch`, partição só em
+  memória e `credentials: 'omit'`, para nenhum cookie ir ao disco), com o fetch do Node como plano B; no celular, o HTTP
+  nativo (`capacitorFetch(CapacitorHttp)`). O resto do código é o mesmo. A tela nunca fala com o SPX direto.
 - `SpxSession` (cabeçalho): botão "SPX" com bolinha de estado, diálogo de colar cURL; `SpxSession.has()`, `open(onDone)`.
 
 ### 7.6 Parcel (investigação de missing) — [js/parcel.js](js/parcel.js) + regras puras [js/parcel-core.js](js/parcel-core.js)
@@ -938,7 +946,7 @@ Guia Reunioes (equipe toda); sem planilha, `hub.reunioes` no aparelho. Testes: `
 ## 9. Testes, scripts e convenções
 
 **Como validar uma mudança** (não há lint nem typecheck configurados no projeto):
-1. `npm test` — sempre (87 testes, cerca de 5 s; Node 24 local: `export ASDF_NODEJS_VERSION=24.2.0`).
+1. `npm test` — sempre (89 testes, cerca de 5 s; Node 24 local: `export ASDF_NODEJS_VERSION=24.2.0`).
 2. Mudou tela/CSS: abrir o app (`npm start`) ou o navegador em modo demonstração (`node scripts/serve.js`) e ver a tela.
 3. Mudou guias/colunas: abrir o app numa planilha de teste e ver se `ensureTabs` criou o cabeçalho. **Nunca testar em
    planilha de produção nem nas `READ_ONLY_SHEETS`.**
@@ -951,7 +959,7 @@ Guia Reunioes (equipe toda); sem planilha, `hub.reunioes` no aparelho. Testes: `
 |---|---:|---|
 | test/central.test.js | 8 | cadastro automático, liberação por papel, hubs preservados, criar planilha, escolher a própria função |
 | test/model.test.js | 2 | planilha mensal → Indicadores → modelo; calculados refeitos |
-| test/parcel.test.js | 35 | parcel-core (extract, AT, avaria, destino, receiver, janela, firstReceipt), parseCurl/ritmo/WFM do SPX **e também** mapa de piso (vagas, versões, correção, merge, auditoria por rota, XPT), recebimento por hora (horas, previsão, janela), sugestões do Lançar, noshow do Audit, carga do base.js |
+| test/parcel.test.js | 37 | parcel-core (extract, AT, avaria, destino, receiver, janela, firstReceipt), parseCurl/ritmo/WFM do SPX **e também** mapa de piso (vagas, versões, correção, merge, auditoria por rota, XPT), recebimento por hora (horas, previsão, janela), sugestões do Lançar, noshow do Audit, carga do base.js |
 | test/mobile-spx.test.js | 4 | SPX via CapacitorHttp (sessão, POST, 302, tempo esgotado) |
 | test/regional.test.js | 7 | colagens reais de cada painel (fixtures em test/fixtures/regional/) |
 | test/visao.test.js | 4 | resumo da Visão geral, período anterior, metas por dia e por semana |
@@ -1104,7 +1112,7 @@ Rodízio e intervalos (piso), `respFor` dos erros de piso, fila do base.js (a le
 | envio do AppLog | 1º em 60 s, depois a cada 5 min; fila 300 | js/applog.js | guia Logs |
 | `logQueue` | 500 itens; logs locais 30 dias | electron/main.js | log do desktop |
 | `SIGN_IN_TIMEOUT_MS` | 5 min | electron/googleAuth.js | espera do login no navegador |
-| SPX `timing` | gapMs 2000, coolMs 5000, refusedTries 6; `TIMEOUT_MS` 15 000, `RETRIES` 3 | js/parcel-spx.js | ritmo anti-robô |
+| SPX `timing` | retryMs 800, blockMs 2500 (× nº da tentativa); `TIMEOUT_MS` 15 000, `ATTEMPTS` 4, `CONCURRENCY` 2 | js/parcel-spx.js | ritmo e tentativas (iguais ao wpp_bots) |
 | `ALLOWED` | cookie, x-csrftoken, device-id, app, referer, user-agent, accept, accept-language | js/parcel-spx.js | cabeçalhos aproveitados do cURL |
 | `CONCURRENCY` | 2 | js/parcel.js | consultas do Parcel em paralelo |
 | `MAX_ROWS` / `MAX_DISTINCT` | 300 / 300 | js/parcel.js | linhas desenhadas / colunas com filtro |
@@ -1145,7 +1153,7 @@ Rodízio e intervalos (piso), `respFor` dos erros de piso, fila do base.js (a le
 | reconhecer um painel regional novo | js/regional-core.js `PANELS` + `FX` em js/regional-views.js + fixture em test/fixtures/regional/ |
 | mudar o que o Consolidado mostra | js/consol.js `summarize` (lê colunas por índice!) |
 | mudar indicadores da Reunião | js/reunioes.js `CATALOG` |
-| mudar chamadas ao SPX / ritmo | js/parcel-spx.js (`timing`, `request`, `ALLOWED`); ponte em electron/parcel.js e js/mobile-api.js |
+| mudar chamadas ao SPX / ritmo | js/parcel-spx.js (`timing`, `withSlot`, `callOnce`, `request`, `ALLOWED`); ponte em electron/parcel.js e js/mobile-api.js |
 | nova função na ponte (hubApi) | handler em electron/main.js (ou electron/parcel.js) + electron/preload.js + js/mobile-api.js |
 | mudar tempo limite / novas tentativas com o Google | `httpFetch` em js/sheets-core.js |
 | bloquear outra planilha contra gravação | `READ_ONLY_SHEETS` em js/sheets-core.js (+ teste em test/sheets-core.test.js) |

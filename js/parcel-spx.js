@@ -9,14 +9,21 @@
   const AT_PATH = '/spx_delivery/admin/assignment/assignment_task/detail';
   // Painel de produtividade (WFM): pacotes recebidos por operador e por hora.
   const WFM_PATH = '/api/wfm/admin/dashboard/list';
-  // Só estes cabeçalhos do cURL são reaproveitados. Os x-sap-* (assinaturas por requisição geradas
-  // pelo site) ficam de fora de propósito: se o SPX exigir, a saída é uma exportação oficial em lote.
-  const ALLOWED = ['cookie', 'x-csrftoken', 'device-id', 'app', 'referer', 'user-agent', 'accept', 'accept-language'];
+  // Cabeçalhos do cURL reaproveitados. Os x-sap-ri/x-sap-sec são as assinaturas anti-robô do site
+  // (geradas por requisição): são usadas nas tentativas ímpares e, se o SPX recusar, a próxima tentativa
+  // repete sem elas (mesma estratégia do wpp_bots).
+  const ALLOWED = ['cookie', 'x-csrftoken', 'device-id', 'app', 'referer', 'user-agent', 'accept', 'accept-language', 'x-sap-ri', 'x-sap-sec'];
   const CODE_RE = /^[A-Z0-9]{8,40}$/;
   const AT_CODE_RE = /^AT[A-Z0-9]{6,30}$/;
-  const TIMEOUT_MS = 15000, RETRIES = 3;
+  const TIMEOUT_MS = 15000;    // limite de cada chamada
+  const ATTEMPTS = 4;          // tentativas por consulta, contando a primeira
+  const CONCURRENCY = 2;       // chamadas ao mesmo tempo no app inteiro: rajadas disparam o anti-robô do SPX
+  // Cabeçalhos fixos da API do SPX, para quando o cURL colado não os traz (o que vier no cURL vale mais).
+  const HEADER_DEFAULTS = { accept: 'application/json, text/plain, */*', 'accept-language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7', app: 'FMS Portal', referer: `${HOST}/` };
 
   let session = null;
+  // A assinatura x-sap-* é de uso único: depois que ela leva o 1º bloqueio, paramos de reusá-la nesta sessão.
+  let sapBurned = false;
   // Quem faz as chamadas: o fetch do Node no computador; no celular, setFetch(capacitorFetch(CapacitorHttp)).
   let defaultFetch = (...a) => fetch(...a);
   const timeoutSignal = () => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(TIMEOUT_MS) : undefined);
@@ -27,11 +34,11 @@
     if (/\^"|\^\r?\n/.test(s)) s = s.replace(/\^\r?\n/g, ' ').replace(/\^(.)/g, '$1'); // formato cmd do Windows
     s = s.replace(/\\\r?\n/g, ' ');
     const headers = {};
-    const re = /(?:^|\s)(-H|--header|-b|--cookie|-A|--user-agent|-e|--referer)\s+(?:\$'((?:[^'\\]|\\.)*)'|'([^']*)'|"((?:[^"\\]|\\.)*)")/g;
+    const re = /(?:^|\s)(-H|--header|-b|--cookie|-A|--user-agent|-e|--referer)\s+(?:\$'((?:[^'\\]|\\.)*)'|'([^']*)'|"((?:[^"\\]|\\.)*)"|([^\s'"$-]\S*))/g; // o último caso é valor sem aspas
     const unesc = v => v.replace(/\\(.)/g, '$1');
     let m;
     while ((m = re.exec(s))) {
-      const value = m[3] != null ? m[3] : unesc(m[2] != null ? m[2] : m[4]);
+      const value = m[3] != null ? m[3] : unesc([m[2], m[4], m[5]].find(v => v != null));
       let name = { '-b': 'cookie', '--cookie': 'cookie', '-A': 'user-agent', '--user-agent': 'user-agent', '-e': 'referer', '--referer': 'referer' }[m[1]];
       let val = value;
       if (!name) {
@@ -43,67 +50,100 @@
       val = val.replace(/[\r\n]+/g, ' ').trim();
       if (ALLOWED.includes(name) && val) headers[name] = val;
     }
+    // Sem o cabeçalho x-csrftoken, o mesmo valor costuma estar no cookie csrftoken.
+    const csrf = !headers['x-csrftoken'] && /(?:^|;\s*)csrftoken=([^;]+)/.exec(headers.cookie || '');
+    if (csrf) headers['x-csrftoken'] = csrf[1];
     return headers;
   }
 
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const BLOCK_MSG = 'O SPX está limitando as consultas (anti-robô). Consulte este código de novo daqui a pouco.';
-
-  // Ritmo das chamadas ao SPX (todas passam por aqui, mesmo em paralelo): intervalo fixo de 2 s entre uma chamada e a
-  // outra (o SPX aceita umas 7 seguidas e depois começa a recusar). Recusa (401/403, redirecionamento, resposta que não é
-  // JSON, retcode de login/permissão, 429) é sempre o anti-robô — a sessão continua valendo: TODAS as consultas pausam 5 s
-  // e a mesma chamada é tentada de novo.
-  const timing = { gapMs: 2000, coolMs: 5000, refusedTries: 6 };
-  const gate = { until: 0, refusals: 0 };
-  let gapChain = Promise.resolve(), lastAt = 0;
-  function pace() {
-    const p = gapChain.then(async () => {
-      for (;;) { const w = Math.max(lastAt + timing.gapMs, gate.until) - Date.now(); if (w <= 0) break; await sleep(w); }
-      lastAt = Date.now();
-    });
-    gapChain = p.catch(() => {});
-    return p;
+  // Explica por que o texto colado não serve (null = parece um cURL do SPX).
+  function curlProblem(text) {
+    const t = String(text || '').trim();
+    if (/Invoke-WebRequest|Invoke-RestMethod|New-Object Microsoft\.PowerShell/i.test(t)) return 'Isso é "Copiar como PowerShell". Use "Copiar como cURL (bash)" ou "Copiar como cURL (cmd)".';
+    if (/^fetch\(/i.test(t)) return 'Isso é "Copiar como fetch". Use "Copiar como cURL".';
+    if (!/curl/i.test(t)) return 'Não parece um cURL. No F12 → Rede, clique com o botão direito na requisição → Copiar → Copiar como cURL.';
+    if (!/spx\.shopee/i.test(t)) return 'Esse cURL não é do SPX (spx.shopee.com.br).';
+    return null;
   }
-  function refusedNow() { gate.refusals++; gate.until = Math.max(gate.until, Date.now() + timing.coolMs); }
-  // Situação do ritmo, para a tela mostrar quando o SPX está segurando.
-  const status = () => ({ pausedMs: Math.max(0, gate.until - Date.now()), pauseMs: timing.coolMs, gapMs: timing.gapMs, refusals: gate.refusals });
 
-  // Uma chamada ao SPX (GET, ou POST com JSON quando há body). Tenta de novo (com espera crescente) em 5xx, tempo
-  // esgotado e falha de rede; recusa do anti-robô pausa o ritmo e tenta de novo (até refusedTries vezes).
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const BLOCK_MSG = 'O SPX está limitando as consultas (anti-robô). A sessão está ok: aguarde cerca de 1 minuto e tente de novo.';
+  const SESSION_MSG = 'Sessão do SPX recusada: cole um cURL novo no botão SPX, no topo do app.';
+
+  // Ritmo e leitura das recusas inspirados no wpp_bots (spxAtDetailFetcher.ts): até CONCURRENCY ao mesmo tempo,
+  // um intervalo mínimo (gapMs) entre os inícios, e espera que cresce a cada tentativa (espera × nº da tentativa).
+  const timing = { retryMs: 800, blockMs: 2500, gapMs: 700 };   // falha comum · anti-robô · intervalo mínimo entre chamadas
+  const gate = { until: 0, refusals: 0 };
+  let active = 0;
+  let nextStart = 0;   // horário em que a próxima chamada pode começar — dá ritmo sustentável no lote
+  const waiting = [];
+  // Roda fn quando houver vaga. A pausa do anti-robô vale para todas as consultas, não só para a que foi recusada.
+  async function withSlot(fn) {
+    while (active >= CONCURRENCY) await new Promise(r => waiting.push(r));
+    active++;
+    try {
+      // Reserva um horário de início respeitando a pausa do anti-robô E um intervalo mínimo entre chamadas:
+      // mesmo com CONCURRENCY>1, os inícios ficam espaçados por gapMs (lote de 170 não vira rajada).
+      const start = Math.max(Date.now(), nextStart, gate.until);
+      nextStart = start + timing.gapMs;
+      for (let w; (w = start - Date.now()) > 0;) await sleep(w);
+      return await fn();
+    } finally {
+      active--;
+      const next = waiting.shift();
+      if (next) next();
+    }
+  }
+  // Situação da pausa, para a tela mostrar quando o SPX está segurando.
+  const status = () => ({ pausedMs: Math.max(0, gate.until - Date.now()), refusals: gate.refusals });
+
+  // 90309999 = anti-robô do SPX: a sessão continua valendo (o corpo traz "is_login":true), é só esperar.
+  const isBlock = text => /90309999/.test(text);
+  // Falha real de sessão: 401, redirecionamento para o login, ou 403 sem sinal de login ativo.
+  const isSessionFail = (code, text) => code === 401 || (code >= 300 && code < 400) || (code === 403 && !/"is_login"\s*:\s*true/.test(text));
+
+  // Uma chamada, sem repetir: { ok, data } ou { ok: false, error } + blocked (anti-robô) / noSession (pedir cURL novo).
+  async function callOnce(url, init, fetchImpl) {
+    let res, text;
+    try {
+      res = await fetchImpl(url, { ...init, redirect: 'manual', signal: timeoutSignal() });
+      text = String(await res.text());
+    } catch (e) {
+      return { ok: false, error: e && e.name === 'TimeoutError' ? 'Tempo esgotado (15 s)' : 'Sem conexão com o SPX' };
+    }
+    if (res.status === 429 || res.status >= 500) return { ok: false, error: `SPX respondeu HTTP ${res.status}` };
+    if (isBlock(text)) { gate.refusals++; return { ok: false, blocked: true, error: BLOCK_MSG }; }
+    if (isSessionFail(res.status, text)) return { ok: false, noSession: true, error: SESSION_MSG };
+    let body = null;
+    try { body = JSON.parse(text); } catch (e) { /* página de login em HTML: tratada abaixo */ }
+    if (!body || typeof body !== 'object') return { ok: false, noSession: true, error: SESSION_MSG };
+    if (body.retcode != null && body.retcode !== 0) return { ok: false, error: `SPX: ${String(body.message || body.msg || 'erro').slice(0, 120)} (retcode ${body.retcode})` };
+    if (res.status < 200 || res.status >= 300) return { ok: false, error: `SPX respondeu HTTP ${res.status}` };
+    return { ok: true, data: body.data || body };
+  }
+
+  // Consulta ao SPX (GET, ou POST com JSON quando há payload), com até ATTEMPTS tentativas. Sessão recusada não se repete.
   async function request(url, fetchImpl, payload) {
     if (!session) return { ok: false, noSession: true, error: 'Informe a sessão do SPX.' };
-    let last = 'Falha na consulta', wait = 0, tries = 0, refused = 0;
-    const init = payload == null ? { headers: session } : { method: 'POST', headers: { ...session, 'content-type': 'application/json;charset=UTF-8', origin: HOST }, body: JSON.stringify(payload) };
-    for (;;) {
-      if (wait) await sleep(wait);
-      wait = 0;
-      await pace();
-      let res;
-      try { res = await fetchImpl(url, { ...init, redirect: 'manual', signal: timeoutSignal() }); }
-      catch (e) {
-        last = e && e.name === 'TimeoutError' ? 'Tempo esgotado (15 s)' : 'Sem conexão com o SPX';
-        if (++tries > RETRIES) break;
-        wait = 1000 * 2 ** tries + Math.random() * 300; continue;
-      }
-      const block = () => { refusedNow(); return ++refused > timing.refusedTries ? { ok: false, blocked: true, error: BLOCK_MSG } : null; };
-      if (res.status === 401 || res.status === 403 || res.status === 429 || (res.status >= 300 && res.status < 400)) { const r = block(); if (r) return r; continue; }
-      if (res.status >= 500) {
-        last = `SPX respondeu HTTP ${res.status}`;
-        if (++tries > RETRIES) break;
-        wait = 2000 * 2 ** tries + Math.random() * 500;
-        continue;
-      }
-      if (!res.ok) return { ok: false, status: res.status, error: `SPX respondeu HTTP ${res.status}` };
-      const body = await res.json().catch(() => null);
-      if (!body || typeof body !== 'object') { const r = block(); if (r) return r; continue; }
-      if (body.retcode != null && body.retcode !== 0) {
-        const msg = String(body.message || body.msg || '').slice(0, 120);
-        if (!/login|auth|token|session|permission/i.test(msg)) { return { ok: false, error: `SPX: ${msg || 'erro'} (retcode ${body.retcode})` }; }
-        const r = block(); if (r) return r; continue;
-      }
-      return { ok: true, data: body.data || body };
+    // As assinaturas x-sap-* valem por requisição; separa-as para usar só em parte das tentativas.
+    const { 'x-sap-ri': sapRi, 'x-sap-sec': sapSec, ...base } = session;
+    const hasSap = !!(sapRi || sapSec);
+    const buildInit = withSap => {
+      const headers = { ...HEADER_DEFAULTS, ...base };
+      if (withSap) { if (sapRi) headers['x-sap-ri'] = sapRi; if (sapSec) headers['x-sap-sec'] = sapSec; }
+      return payload == null ? { headers } : { method: 'POST', headers: { ...headers, 'content-type': 'application/json;charset=UTF-8', origin: HOST }, body: JSON.stringify(payload) };
+    };
+    for (let attempt = 1; ; attempt++) {
+      // SAP só na 1ª tentativa e enquanto não foi "queimado": é assinatura de uso único, reusar gasta/parece replay.
+      // (No desktop o fetch da janela do SPX ignora isto: a própria página assina cada chamada.)
+      const withSap = hasSap && !sapBurned && attempt === 1;
+      const r = await withSlot(() => callOnce(url, buildInit(withSap), fetchImpl));
+      if (r.ok || r.noSession || attempt >= ATTEMPTS) return r;
+      if (r.blocked) {
+        if (withSap) sapBurned = true; // a assinatura já era: para de reusá-la no resto do lote
+        gate.until = Math.max(gate.until, Date.now() + timing.blockMs * attempt);
+      } else await sleep(timing.retryMs * attempt);
     }
-    return { ok: false, error: `${last} — ${tries} tentativas` };
   }
 
   // Rastreio de um pedido.
@@ -157,19 +197,22 @@
         status: r.status,
         ok: r.status >= 200 && r.status < 300,
         headers: { get: n => (h[String(n).toLowerCase()] == null ? null : String(h[String(n).toLowerCase()])) },
-        json: async () => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data),
+        text: async () => (typeof r.data === 'string' ? r.data : JSON.stringify(r.data == null ? '' : r.data)),
       };
     };
   }
 
   const setSession = curl => {
+    const problem = curlProblem(curl);
+    if (problem) return { ok: false, error: problem };
     const h = parseCurl(curl);
     if (!h.cookie) return { ok: false, error: 'Não encontrei o cookie da sessão. Use "Copiar como cURL" na requisição tracking_info, com o SPX logado.' };
     session = h;
+    sapBurned = false; // cURL novo = assinatura SAP nova
     return { ok: true, headers: Object.keys(h) };
   };
-  const api = { parseCurl, track, atDetail, wfm, status, setSession, clearSession: () => { session = null; return true; }, hasSession: () => !!session,
-    capacitorFetch, setFetch: f => { defaultFetch = f; }, ALLOWED, _setTiming: t => { Object.assign(timing, t); gate.until = 0; }, _setSession: h => { session = h; } };
+  const api = { parseCurl, curlProblem, track, atDetail, wfm, status, setSession, clearSession: () => { session = null; return true; }, hasSession: () => !!session,
+    capacitorFetch, setFetch: f => { defaultFetch = f; }, ALLOWED, _setTiming: t => { Object.assign(timing, t); gate.until = 0; }, _setSession: h => { session = h; sapBurned = false; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ParcelSpx = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Core = require('../js/parcel-core.js');
 const { parseCurl, track, atDetail, status, _setSession, _setTiming } = require('../electron/parcel.js');
-_setTiming({ gapMs: 0, coolMs: 0 });   // nos testes, sem esperar
+_setTiming({ retryMs: 0, blockMs: 0, gapMs: 0 });   // nos testes, sem esperar
 const fixture = require('./fixtures/tracking-BR2698263380980.json');
 
 // Horário de Brasília -> segundos Unix.
@@ -153,7 +153,7 @@ test('missing anterior à chegada no hub não conta; sem passagem pelo hub é av
   assert.deepEqual(Core.extract({}).notes, ['Rastreio sem eventos']);
 });
 
-test('parseCurl (bash): aproveita só os cabeçalhos permitidos e descarta x-sap-*', () => {
+test('parseCurl (bash): aproveita os cabeçalhos permitidos (incluindo x-sap-*) e descarta sec-*', () => {
   const h = parseCurl(`curl 'https://spx.shopee.com.br/api/fleet_order/order/detail/tracking_info?shipment_id=BR1' \\
     -H 'accept: application/json' \\
     -H 'app: FMS Portal' \\
@@ -165,54 +165,80 @@ test('parseCurl (bash): aproveita só os cabeçalhos permitidos e descarta x-sap
     -H 'referer: https://spx.shopee.com.br/' \\
     -H 'user-agent: Mozilla/5.0 (X11)'`);
   assert.deepEqual(h, { accept: 'application/json', app: 'FMS Portal', cookie: 'fms_user_id=1; token=abc%3D', 'device-id': 'dev-1',
-    'x-csrftoken': 'csrf-1', referer: 'https://spx.shopee.com.br/', 'user-agent': 'Mozilla/5.0 (X11)' });
+    'x-csrftoken': 'csrf-1', 'x-sap-ri': 'aaa', 'x-sap-sec': 'bbb', referer: 'https://spx.shopee.com.br/', 'user-agent': 'Mozilla/5.0 (X11)' });
 });
 
 test('parseCurl (cmd do Windows) e cookie em -H', () => {
   const h = parseCurl('curl ^"https://spx.shopee.com.br/api/x?shipment_id=BR1^" ^\r\n  -H ^"app: FMS Portal^" ^\r\n  -H ^"cookie: a=1; b=^%^3D^" ^\r\n  -H ^"sec-ch-ua: ^\\^"Chromium^\\^";v=^\\^"140^\\^"^"');
   assert.deepEqual(h, { app: 'FMS Portal', cookie: 'a=1; b=%3D' });
   assert.deepEqual(parseCurl('texto qualquer'), {});
+  assert.deepEqual(parseCurl('curl https://spx.shopee.com.br/x -b a=1 -H device-id:dev-1'), { cookie: 'a=1', 'device-id': 'dev-1' });   // sem aspas
+  assert.deepEqual(parseCurl("curl https://spx.shopee.com.br/x -b -H 'app: FMS Portal'"), { app: 'FMS Portal' });
 });
 
-test('track: tenta de novo em 5xx, pausa nas recusas do anti-robô e valida o código', async () => {
+// Resposta fictícia do SPX: objeto vira JSON; texto vai como está (página HTML).
+const spxRes = (status, body = '') => ({ status, ok: status >= 200 && status < 300, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
+const BLOCK = { error: 90309999, is_login: true };
+const BR = 'BR2698263380980';
+
+test('parseCurl: sem x-csrftoken, usa o cookie csrftoken; setSession explica a colagem errada', () => {
+  const { setSession, clearSession } = require('../js/parcel-spx.js');
+  assert.equal(parseCurl("curl 'https://spx.shopee.com.br/x' -b 'a=1; csrftoken=tok; b=2'")['x-csrftoken'], 'tok');
+  assert.equal(parseCurl("curl 'https://spx.shopee.com.br/x' -H 'x-csrftoken: h' -b 'csrftoken=tok'")['x-csrftoken'], 'h');
+  assert.match(setSession('Invoke-WebRequest -Uri "https://spx.shopee.com.br"').error, /PowerShell/);
+  assert.match(setSession('fetch("https://spx.shopee.com.br/x")').error, /fetch/);
+  assert.match(setSession("curl 'https://exemplo.com' -b 'a=1'").error, /não é do SPX/);
+  assert.match(setSession('qualquer coisa').error, /Não parece um cURL/);
+  assert.match(setSession("curl 'https://spx.shopee.com.br/x'").error, /cookie/);
+  assert.equal(setSession("curl 'https://spx.shopee.com.br/x' -b 'a=1'").ok, true);
+  clearSession();
+});
+
+test('track: até 4 tentativas; anti-robô não derruba a sessão; sessão recusada pede cURL novo na hora', async () => {
   _setSession({ cookie: 'a=1' });
-  const res = (status, body) => ({ status, ok: status >= 200 && status < 300, headers: { get: () => '0.01' }, json: async () => body });
+  const spxRun = async (...answers) => {   // a última resposta se repete
+    let n = 0;
+    const r = await track(BR, async () => { const a = answers[Math.min(n++, answers.length - 1)]; if (a instanceof Error) throw a; return a; });
+    return { r, n };
+  };
+  const good = spxRes(200, { retcode: 0, data: { a: 1 } });
   let calls = 0;
   const ok = await track('br2698263380980', async (url, opts) => {
     calls++;
-    assert.equal(url, 'https://spx.shopee.com.br/api/fleet_order/order/detail/tracking_info?shipment_id=BR2698263380980');
-    assert.deepEqual(opts.headers, { cookie: 'a=1' });
-    return calls === 1 ? res(503) : res(200, { retcode: 0, data: { tracking_list: [] } });
+    assert.equal(url, `https://spx.shopee.com.br/api/fleet_order/order/detail/tracking_info?shipment_id=${BR}`);
+    assert.equal(opts.headers.cookie, 'a=1');
+    assert.equal(opts.headers.app, 'FMS Portal');
+    assert.ok(!Object.keys(opts.headers).some(k => k.startsWith('x-sap')));
+    return calls === 1 ? spxRes(503) : good;
   });
   assert.equal(calls, 2);
-  assert.deepEqual(ok, { ok: true, data: { tracking_list: [] } });
+  assert.deepEqual(ok, { ok: true, data: { a: 1 } });
 
-  // 403 é o anti-robô: pausa e tenta de novo (6 vezes); esgotado, é erro do código — a sessão não é derrubada.
-  let n403 = 0;
+  // Falhas comuns: 4 tentativas no total.
+  for (const bad of [spxRes(429), spxRes(500), spxRes(200, { retcode: 7, message: 'x' }), new Error('rede')]) {
+    const x = await spxRun(bad);
+    assert.equal(x.n, 4); assert.equal(x.r.ok, false); assert.equal(x.r.noSession, undefined);
+  }
+  // Anti-robô (90309999), mesmo com HTTP 403: espera e repete, sem pedir sessão.
   const r0 = status().refusals;
-  const denied = await track('BR2698263380980', async () => { n403++; return res(403); });
-  assert.equal(n403, 7);
-  assert.equal(denied.ok, false);
-  assert.equal(denied.blocked, true);
-  assert.equal(denied.auth, undefined);
-  assert.equal(status().refusals - r0, 7);
-  // 429 também é recusa.
-  let n429 = 0;
-  assert.equal((await track('BR2698263380980', async () => (++n429 < 2 ? res(429) : res(200, { retcode: 0, data: {} })))).ok, true);
-  // Recusa passageira (403 e depois resposta normal): a consulta continua, sem pedir sessão nova.
-  let nT = 0;
-  const back = await track('BR2698263380980', async () => (++nT < 3 ? res(403) : res(200, { retcode: 0, data: { tracking_list: [1] } })));
-  assert.equal(nT, 3);
-  assert.deepEqual(back, { ok: true, data: { tracking_list: [1] } });
-  // Resposta que não é JSON (página de login/bloqueio) também é repetida.
-  let nH = 0;
-  const html = await track('BR2698263380980', async () => (++nH < 2 ? { status: 200, ok: true, headers: { get: () => null }, json: async () => { throw new Error('html'); } } : res(200, { retcode: 0, data: {} })));
-  assert.equal(html.ok, true);
+  const denied = await spxRun(spxRes(403, BLOCK));
+  assert.equal(denied.n, 4);
+  assert.equal(denied.r.blocked, true);
+  assert.equal(denied.r.noSession, undefined);
+  assert.equal(status().refusals - r0, 4);
+  assert.deepEqual((await spxRun(spxRes(403, BLOCK), good)).r, { ok: true, data: { a: 1 } });
+  // Sessão recusada: 401, 403 sem login, redirecionamento e página HTML não se repetem.
+  for (const bad of [spxRes(401), spxRes(403), spxRes(302), spxRes(200, '<html>login</html>')]) {
+    const x = await spxRun(bad);
+    assert.equal(x.n, 1); assert.equal(x.r.noSession, true);
+  }
+  // 403 com login ativo não é sessão vencida.
+  assert.equal((await spxRun(spxRes(403, { retcode: 1, is_login: true }))).r.noSession, undefined);
 
   assert.deepEqual(await track('../etc', async () => { throw new Error('não deveria chamar'); }), { ok: false, error: 'Código inválido' });
   const at = await atDetail('at20260929afov4', async url => {
     assert.equal(url, 'https://spx.shopee.com.br/spx_delivery/admin/assignment/assignment_task/detail?assignment_task_id=AT20260929AFOV4');
-    return res(200, { retcode: 0, data: { corridor_cage: 'D-10' } });
+    return spxRes(200, { retcode: 0, data: { corridor_cage: 'D-10' } });
   });
   assert.deepEqual(at, { ok: true, data: { corridor_cage: 'D-10' } });
   assert.deepEqual(await atDetail('BR123', async () => { throw new Error('não deveria chamar'); }), { ok: false, error: 'AT inválida' });
@@ -416,7 +442,7 @@ test('wfm: POST com JSON no painel de produtividade e junta as páginas', async 
     assert.equal(opts.headers.cookie, 'a=1');
     const b = JSON.parse(opts.body); bodies.push(b.pageno);
     const page = b.pageno === 1 ? [{ operator: 'A' }, { operator: 'B' }] : [{ operator: 'C' }];
-    return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ retcode: 0, data: { total: 3, efficiency_list: page, time_list: [{ timestamp: 1, total: 1 }] } }) };
+    return { status: 200, ok: true, text: async () => JSON.stringify({ retcode: 0, data: { total: 3, efficiency_list: page, time_list: [{ timestamp: 1, total: 1 }] } }) };
   });
   assert.deepEqual(bodies, [1, 2]);
   assert.deepEqual(r.data.efficiency_list.map(x => x.operator), ['A', 'B', 'C']);
@@ -584,21 +610,41 @@ test('audit: rota noshow = AT sem pacote escaneado (coluna E vazia ou 0)', () =>
   assert.deepEqual(s.noshowList.map(x => x.corridor), ['A-2', 'A-3']);
 });
 
-test('ritmo: 2 s fixos entre chamadas e pausa de 5 s em cada recusa (escala reduzida no teste)', async () => {
-  _setTiming({ gapMs: 20, coolMs: 50 });
+test('ritmo: no máximo 2 chamadas ao mesmo tempo e a pausa do anti-robô cresce e vale para todas', async () => {
   _setSession({ cookie: 'a=1' });
-  const res = (status, body) => ({ status, ok: status >= 200 && status < 300, headers: { get: () => null }, json: async () => body });
+  const good = spxRes(200, { retcode: 0, data: {} });
+  let now = 0, max = 0;
+  await Promise.all(Array.from({ length: 7 }, () => track(BR, async () => { max = Math.max(max, ++now); await new Promise(r => setTimeout(r, 5)); now--; return good; })));
+  assert.equal(max, 2);
+  _setTiming({ retryMs: 0, blockMs: 40 });
   const at = [];
-  let n = 0;
-  assert.equal((await track('BR2698263380980', async () => { at.push(Date.now()); return ++n < 3 ? res(403) : res(200, { retcode: 0, data: {} }); })).ok, true);
-  assert.ok(at[1] - at[0] >= 45 && at[2] - at[1] >= 45, 'pausa de 50 em cada recusa');
-  const t = [];
-  await track('BR2698263380980', async () => { t.push(Date.now()); return res(200, { retcode: 0, data: {} }); });
-  await track('BR2698263380980', async () => { t.push(Date.now()); return res(200, { retcode: 0, data: {} }); });
-  assert.ok(t[1] - t[0] >= 15, 'intervalo fixo entre chamadas');
-  assert.equal(status().pauseMs, 50);
+  const first = track(BR, async () => { at.push(Date.now()); return at.length < 3 ? spxRes(403, BLOCK) : good; });
+  await new Promise(r => setTimeout(r, 10));
+  assert.ok(status().pausedMs > 0);
+  let other = 0;
+  await track(BR, async () => { other = Date.now(); return good; });
+  assert.equal((await first).ok, true);
+  assert.ok(at[1] - at[0] >= 35 && at[2] - at[1] >= 75, 'espera de 1x e depois 2x');
+  assert.ok(other - at[0] >= 35, 'a outra consulta também esperou');
   _setSession(null);
-  _setTiming({ gapMs: 0, coolMs: 0 });
+  _setTiming({ retryMs: 0, blockMs: 0, gapMs: 0 });
+});
+
+test('computador: rede do Chromium em memória, sem guardar cookies, com plano B no Node', async () => {
+  const { chromiumFetch } = require('../electron/parcel.js');
+  const seen = [];
+  const fake = answer => ({ fromPartition: (name, o) => ({ fetch: async (url, opts) => { seen.push({ name, o, opts }); return answer(); } }) });
+  const node = async () => 'node';
+  const opts = { headers: { cookie: 'a=1', origin: 'https://x', 'sec-fetch-mode': 'cors', 'device-id': '' } };
+  assert.equal(await chromiumFetch(fake(() => 'chromium'), node)('https://x', opts), 'chromium');
+  assert.ok(!seen[0].name.startsWith('persist:'));
+  assert.equal(seen[0].opts.credentials, 'omit');
+  assert.deepEqual(seen[0].opts.headers, { cookie: 'a=1' });
+  const fail = msg => fake(() => { throw new Error(msg); });
+  assert.equal(await chromiumFetch(fail('net::ERR_INVALID_ARGUMENT'), node)('https://x', opts), 'node');
+  assert.equal((await chromiumFetch(fail('Redirect was cancelled'), node)('https://x', opts)).status, 302);
+  const ctrl = new AbortController(); ctrl.abort(Object.assign(new Error('t'), { name: 'TimeoutError' }));
+  await assert.rejects(chromiumFetch(fail('aborted'), node)('https://x', { ...opts, signal: ctrl.signal }), e => e.name === 'TimeoutError');
 });
 
 test('vários missings: vale o primeiro do dia do relatório (e a AT mais próxima antes dele)', () => {

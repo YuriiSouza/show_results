@@ -1411,7 +1411,7 @@ window.Piso = (() => {
     if (!(await window.SpxSession.has())) return { error: 'Sem Sessão SPX.', noSession: true };
     try {
       const r = await api().parcelTrack(code);
-      if (!r.ok) return { error: r.error || 'Falha na consulta.' };
+      if (!r.ok) return { error: r.error || 'Falha na consulta.', noSession: !!r.noSession };
       const w = PC.receiverInWindow(r.data, dayIso, J, (window.APP_CONFIG && window.APP_CONFIG.PARCEL) || {});
       const day = w.ts ? new Date(w.ts * 1000).toLocaleDateString('sv-SE', { timeZone: TZ }) : '';
       return { classe: w.classe, name: w.classe === 'etiq' ? canon(w.name) : '', raw: w.name || '', time: w.ts ? hmOf(w.ts) : '', day };
@@ -1653,6 +1653,7 @@ window.Piso = (() => {
     const fail = [];
     for (const x of pend) {
       const r = await completeErro(x.id, true);
+      if (r.noSession) { se.fixing = null; drawErros(); return window.SpxSession.open(() => completeAll()); }   // sessão caiu: não adianta seguir
       if (r.ok) ok++; else fail.push(`${x.code}: ${r.msg}`);
       se.fixing.done++;
       const b = document.querySelector('[data-pe="fixall"]'); if (b) b.textContent = `Buscando… ${se.fixing.done}/${se.fixing.total}`;

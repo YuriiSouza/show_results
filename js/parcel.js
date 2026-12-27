@@ -10,7 +10,7 @@ window.Parcel = (() => {
   const canTrack = () => !!(api() && api().parcelTrack);
   const MAX_ROWS = 300;       // linhas desenhadas na tabela (o filtro e a consulta valem para todas)
   const MAX_DISTINCT = 300;   // colunas com mais valores distintos que isso não ganham filtro
-  const CONCURRENCY = 2;     // consultas em andamento ao mesmo tempo (o ritmo de 2 s entre chamadas é do processo principal)
+  const CONCURRENCY = 2;     // consultas em andamento ao mesmo tempo (o limite geral e as esperas ficam em js/parcel-spx.js)
   const U = window.Util;
   const { TZ } = U;
 
@@ -725,6 +725,7 @@ window.Parcel = (() => {
               const info = C.extract(r.data, opts);
               const at = info.atBefore && api().parcelAt ? await atOf(info.atBefore.code) : null;
               if (at && !at.ok) st.ats.delete(info.atBefore.code);   // erro não fica em cache
+              if (at && at.noSession) { job.cancel = true; job.noSession = true; }
               st.out.set(code, { ok: true, day: opts.reportDay, atErr: !!(at && !at.ok), raw: { tracking_info: r.data, assignment_task: at && at.ok ? at.data : null },
                 row: C.rowOf(code, info, at && at.ok ? at.data : null, at && !at.ok ? at.error : '') });
             } catch (e) { st.out.set(code, { ok: false, error: 'Resposta do SPX em formato inesperado' }); }

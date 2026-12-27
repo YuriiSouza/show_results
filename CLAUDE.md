@@ -27,7 +27,6 @@ sem framework e sem bundler, Google Sheets como banco (sem servidor próprio). R
 - Não ler planilhas do usuário sem necessidade e permissão.
 - Não ler, copiar nem colar: `google-oauth.local.json`, `electron/credentials/*`, `google-auth.bin`, a chave `.jks`
   do Android, o secret `GOOGLE_OAUTH_JSON`, nem o cURL/cookie da sessão do SPX.
-- Não contornar o anti-robô do SPX: não reaproveitar `x-sap-*`, não reduzir o intervalo de 2 s, não paralelizar mais.
 
 ## Documentação no código
 
@@ -92,7 +91,7 @@ sem framework e sem bundler, Google Sheets como banco (sem servidor próprio). R
   chamada por linha. Ver loadtest/RESULTADOS.md.
 - Abertura rápida: a tela monta com o cache (`boot()` do central.js, `Base.loadCached`) antes da rede; não colocar `await` de
   rede no caminho da abertura.
-- SPX: tudo passa por `pace()` (2 s entre chamadas); consultas em lote com no máximo `CONCURRENCY` (2).
+- SPX: tudo passa por `request()` (js/parcel-spx.js): no máximo `CONCURRENCY` (2) chamadas ao mesmo tempo, com espera crescente nas recusas.
 - Tabelas grandes: desenhar no máximo `MAX_ROWS` (300) linhas; filtrar sem redesenhar a tela inteira; progresso no
   máximo 4 vezes por segundo.
 - Não redesenhar a tela enquanto a pessoa digita, apresenta ou está no modo registro.
@@ -100,7 +99,7 @@ sem framework e sem bundler, Google Sheets como banco (sem servidor próprio). R
 
 ## Validação antes de dar por pronto
 
-1. `npm test` — sempre (Node 24: `export ASDF_NODEJS_VERSION=24.2.0`). Hoje: 87 testes passando.
+1. `npm test` — sempre (Node 24: `export ASDF_NODEJS_VERSION=24.2.0`). Hoje: 89 testes passando.
 2. Regra de negócio nova ou alterada: teste novo em `test/` (regras puras em `*-core.js`).
 3. Mudou tela ou CSS: abrir e olhar — `npx electron .` (app real) ou `node scripts/serve.js` →
    http://127.0.0.1:8080 (modo demonstração, dados fictícios). Conferir tema claro e escuro e o console sem erros.

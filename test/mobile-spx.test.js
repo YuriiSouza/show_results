@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Spx = require('../js/parcel-spx.js');
-Spx._setTiming({ gapMs: 0, coolMs: 0 });
+Spx._setTiming({ retryMs: 0, blockMs: 0, gapMs: 0 });
 
 const fakeHttp = handler => { const calls = []; return { calls, request: async o => { calls.push(o); return handler(o, calls.length); } } };
 
@@ -15,7 +15,8 @@ test('celular: rastreio manda a sessão no cabeçalho, sem seguir redirecionamen
   const c = http.calls[0];
   assert.equal(c.url, 'https://spx.shopee.com.br/api/fleet_order/order/detail/tracking_info?shipment_id=BR2698263380980');
   assert.equal(c.method, 'GET');
-  assert.deepEqual(c.headers, { cookie: 'SPC=1' });
+  assert.equal(c.headers.cookie, 'SPC=1');
+  assert.equal(c.headers['x-sap-ri'], 'zz'); // 1ª tentativa (ímpar) vai com as assinaturas SAP
   assert.equal(c.disableRedirects, true);
 });
 
@@ -32,12 +33,14 @@ test('celular: WFM vai como POST com o corpo em JSON e junta as páginas', async
   assert.deepEqual(http.calls.map(c => c.data.pageno), [1, 2]);
 });
 
-test('celular: 302 (anti-robô) pausa e tenta de novo; resposta em texto também é lida', async () => {
+test('celular: anti-robô (90309999) pausa e tenta de novo; resposta em texto também é lida; 302 pede sessão nova', async () => {
   Spx._setSession({ cookie: 'x' });
-  const http = fakeHttp((o, n) => (n === 1 ? { status: 302, headers: {}, data: '' } : { status: 200, headers: {}, data: '{"retcode":0,"data":{"a":2}}' }));
+  const http = fakeHttp((o, n) => (n === 1 ? { status: 403, headers: {}, data: { error: 90309999, is_login: true } } : { status: 200, headers: {}, data: '{"retcode":0,"data":{"a":2}}' }));
   const r0 = Spx.status().refusals;
   assert.deepEqual(await Spx.atDetail('AT20260929ABC01', Spx.capacitorFetch(http)), { ok: true, data: { a: 2 } });
   assert.equal(Spx.status().refusals - r0, 1);
+  const login = fakeHttp(() => ({ status: 302, headers: {}, data: '' }));
+  assert.equal((await Spx.atDetail('AT20260929ABC01', Spx.capacitorFetch(login))).noSession, true);
 });
 
 test('celular: tempo esgotado no HTTP nativo vira "Tempo esgotado"', async () => {
